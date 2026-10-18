@@ -13,7 +13,7 @@ import {
 import type { ListingAttributes } from "./listingAttributes";
 import type { SelectedLocationSource } from "./selectedLocation";
 
-export type ListingStatus = "pending" | "auto" | "approved" | "rejected";
+export type ListingStatus = "pending" | "auto" | "approved" | "rejected" | "draft" | "unpublished";
 export type ListingType = "task" | "service" | "product_sell" | "product_buy";
 export type ListingDealStatus = "active" | "in_progress" | "completed";
 
@@ -65,8 +65,17 @@ export type BaseListing = {
   longitude?: number;
   /** When false/missing, public APIs must not expose exact address or coordinates. */
   addressPublic?: boolean;
-  /** Deprecated: phone numbers are not shown publicly; stored server-side for moderation/contact. */
+  /**
+   * Stored phone. Shown to visitors only when `contactPhonePublic` is true,
+   * and only after they request it. Not an account phone.
+   */
   phone?: string;
+  /** When true, visitors may reveal `phone`. Existing rows stay false. */
+  contactPhonePublic?: boolean;
+  /** When true, visitors may open `contactMaxUrl`. */
+  contactMaxPublic?: boolean;
+  /** https://max.ru/... profile. Never rendered until a visitor requests it. */
+  contactMaxUrl?: string;
   photos: string[];
   createdAt: number;
   updatedAt?: number;

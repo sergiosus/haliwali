@@ -13,6 +13,10 @@ export {
 export function sanitizeCoverImageUrl(url: unknown): string | null {
   if (typeof url !== "string") return null;
   const t = url.trim();
+  if (t.startsWith("/uploads/")) {
+    if (t.includes("..") || t.includes("\\") || t.includes("//") || /[\s?#]/.test(t)) return null;
+    return t.slice(0, 500);
+  }
   if (!/^https:\/\//i.test(t)) return null;
   return t.slice(0, 500);
 }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BackNavButton } from "../components/BackNavButton";
 import { legalDocumentBodyClass } from "../lib/legalDocumentBodyClass";
 
@@ -36,21 +37,12 @@ export default function AboutPage() {
                   Сервис может использовать сторонние технологии и решения для обеспечения работы отдельных функций,
                   включая карты и средства коммуникации.
                 </p>
-                <p>Оператором сервиса является ООО «ГРИНЕКС ТРЕЙД».</p>
-              </section>
-
-              <section className="space-y-3">
-                <h2 className="text-[17px] font-semibold text-black md:text-lg">Оператор сервиса</h2>
-                <p className="whitespace-pre-line">
-                  ООО «ГРИНЕКС ТРЕЙД»
-                  {"\n"}ИНН: 1800047120
-                  {"\n"}ОГРН: 1261800001583
-                </p>
-                <p>По вопросам работы сервиса:</p>
                 <p>
-                  <a href="mailto:info@grinextrade.ru" className={linkClass}>
-                    info@grinextrade.ru
-                  </a>
+                  Оператором сервиса является ООО «СМАРИН ГРУПП». Полные сведения об операторе опубликованы на странице{" "}
+                  <Link href="/legal-info" className={linkClass}>
+                    «Юридическая информация»
+                  </Link>
+                  .
                 </p>
               </section>
             </div>

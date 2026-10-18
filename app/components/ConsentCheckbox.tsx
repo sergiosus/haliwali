@@ -20,7 +20,6 @@ export function ConsentCheckbox({
       <label className="flex items-start gap-2 text-sm text-black/70">
         <input
           type="checkbox"
-          required
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
           className="mt-1 h-4 w-4 accent-black"

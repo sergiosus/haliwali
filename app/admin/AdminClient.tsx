@@ -25,6 +25,8 @@ const statusLabel: Record<ListingStatus, string> = {
   auto: "Опубликовано",
   approved: "Опубликовано",
   rejected: "Отклонено",
+  draft: "Черновик",
+  unpublished: "Снято с публикации",
 };
 
 function Badge({ status }: { status: ListingStatus }) {
@@ -33,7 +35,11 @@ function Badge({ status }: { status: ListingStatus }) {
       ? "border-green-200 bg-green-50 text-green-700"
       : status === "rejected"
         ? "border-red-200 bg-red-50 text-red-700"
-        : "border-yellow-200 bg-yellow-50 text-yellow-800";
+        : status === "draft"
+          ? "border-black/15 bg-black/[0.04] text-black/70"
+          : status === "unpublished"
+            ? "border-slate-200 bg-slate-50 text-slate-700"
+            : "border-yellow-200 bg-yellow-50 text-yellow-800";
   return (
     <span className={["inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium", cls].join(" ")}>
       {statusLabel[status]}
@@ -45,13 +51,15 @@ function ListingCard({
   listing,
   ownerLabel,
   onPublish,
-  onReject,
+  onUnpublish,
+  onDraft,
   onDelete,
 }: {
   listing: Listing;
   ownerLabel?: string;
   onPublish: () => void;
-  onReject: () => void;
+  onUnpublish: () => void;
+  onDraft: () => void;
   onDelete: () => void;
 }) {
   const requestDelete = () => {
@@ -120,26 +128,42 @@ function ListingCard({
       ) : null}
 
       <div className="mt-5 flex flex-wrap gap-2">
-        {listing.status === "pending" ? (
-          <>
-            <button
-              type="button"
-              onClick={onPublish}
-              className="h-10 rounded-2xl px-4 text-sm font-semibold text-black shadow-sm transition-colors hover:brightness-95"
-              style={{ backgroundColor: "#ff7a00" }}
-            >
-              Опубликовать
-            </button>
-            <button
-              type="button"
-              onClick={onReject}
-              className="h-10 rounded-2xl border border-black/20 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
-            >
-              Отклонить
-            </button>
-          </>
+        {listing.editToken ? (
+          <Link
+            href={`/edit/${encodeURIComponent(listing.editToken)}`}
+            className="inline-flex h-10 items-center rounded-2xl border border-black/15 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
+          >
+            Редактировать
+          </Link>
         ) : null}
-
+        <Link
+          href={`/listing/${encodeURIComponent(listing.id)}`}
+          className="inline-flex h-10 items-center rounded-2xl border border-black/15 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
+        >
+          Просмотреть
+        </Link>
+        <button
+          type="button"
+          onClick={onPublish}
+          className="h-10 rounded-2xl px-4 text-sm font-semibold text-black shadow-sm transition-colors hover:brightness-95"
+          style={{ backgroundColor: "#ff7a00" }}
+        >
+          Опубликовать
+        </button>
+        <button
+          type="button"
+          onClick={onUnpublish}
+          className="h-10 rounded-2xl border border-black/20 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
+        >
+          Снять с публикации
+        </button>
+        <button
+          type="button"
+          onClick={onDraft}
+          className="h-10 rounded-2xl border border-black/20 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
+        >
+          Сохранить черновик
+        </button>
         <button
           type="button"
           onClick={requestDelete}
@@ -153,7 +177,7 @@ function ListingCard({
 }
 
 type AdminTab = "ads" | "support" | "users" | "catalog";
-type ListingModerationTab = "pending" | "published" | "rejected" | "reports";
+type ListingModerationTab = "all" | "draft" | "pending" | "published" | "unpublished" | "rejected" | "reports";
 
 const supportCategoryRu: Record<string, string> = {
   listing_problem: "Проблема с объявлением",
@@ -265,6 +289,7 @@ type AdminReportRow = {
   reason: string;
   comment: string;
   createdAt: number;
+  resolution?: string;
   listingId?: string;
   listingTitle?: string;
   targetUserId?: string;
@@ -353,6 +378,7 @@ function Tabs({
 function normalizeOfferSubTab(value?: string): OfferSubTab | undefined {
   if (
     value === "published" ||
+    value === "manual" ||
     value === "import" ||
     value === "candidates" ||
     value === "rejected" ||
@@ -406,7 +432,8 @@ export default function AdminClient({
   const { loaded, listings, setStatus, deleteListing, refreshListings } = useListingsStore();
   const [tab, setTab] = useState<AdminTab>(initialSection ?? "ads");
   const catalogNav = normalizeCatalogNav(initialCatalogTab, initialOfferSubTab);
-  const [listingTab, setListingTab] = useState<ListingModerationTab>("pending");
+  const [listingTab, setListingTab] = useState<ListingModerationTab>("all");
+  const [listingQuery, setListingQuery] = useState("");
   const [reportsReload, setReportsReload] = useState(0);
   const [reports, setReports] = useState<AdminReportRow[]>([]);
   const [listingReportsFilter, setListingReportsFilter] = useState<"all" | "listing" | "user">("all");
@@ -523,21 +550,35 @@ export default function AdminClient({
   );
 
   const filtered = useMemo(() => {
-    if (tab !== "ads") return [];
-    if (listingTab === "pending") return sorted.filter((l) => l.status === "pending");
-    if (listingTab === "rejected") return sorted.filter((l) => l.status === "rejected");
-    if (listingTab === "published") return sorted.filter((l) => l.status === "auto" || l.status === "approved");
-    return [];
-  }, [sorted, tab, listingTab]);
+    if (tab !== "ads" || listingTab === "reports") return [];
+    const byStatus =
+      listingTab === "draft" ? sorted.filter((l) => l.status === "draft")
+      : listingTab === "pending" ? sorted.filter((l) => l.status === "pending")
+      : listingTab === "rejected" ? sorted.filter((l) => l.status === "rejected")
+      : listingTab === "published" ? sorted.filter((l) => l.status === "auto" || l.status === "approved")
+      : listingTab === "unpublished" ? sorted.filter((l) => l.status === "unpublished")
+      : sorted;
+    const q = listingQuery.trim().toLowerCase();
+    if (!q) return byStatus;
+    return byStatus.filter((l) => {
+      const hay = [l.title, l.id, l.categoryName, l.categorySlug, l.city, l.authorPublicName ?? ""]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [sorted, tab, listingTab, listingQuery]);
 
   const listingModerationTabs = useMemo(
     (): Array<{ key: ListingModerationTab; label: string; count: number }> => [
-      { key: "pending", label: "На проверке", count: counts.pending },
-      { key: "published", label: "Опубликованные", count: counts.published },
-      { key: "rejected", label: "Отклонённые", count: counts.rejected },
+      { key: "all", label: "Все", count: sorted.length },
+      { key: "draft", label: "Черновики", count: sorted.filter((l) => l.status === "draft").length },
+      { key: "pending", label: "На проверке", count: sorted.filter((l) => l.status === "pending").length },
+      { key: "published", label: "Опубликованные", count: sorted.filter((l) => l.status === "auto" || l.status === "approved").length },
+      { key: "unpublished", label: "Снятые с публикации", count: sorted.filter((l) => l.status === "unpublished").length },
+      { key: "rejected", label: "Отклонённые", count: sorted.filter((l) => l.status === "rejected").length },
       { key: "reports", label: "Жалобы", count: counts.reports },
     ],
-    [counts.pending, counts.published, counts.rejected, counts.reports],
+    [sorted, counts.reports],
   );
 
   const bumpReports = useCallback(() => setReportsReload((n) => n + 1), []);
@@ -860,6 +901,7 @@ export default function AdminClient({
             targetId: o.targetId as string,
             reason: o.reason as string,
             comment: o.comment as string,
+            ...(typeof o.resolution === "string" && o.resolution ? { resolution: o.resolution } : {}),
             createdAt: o.createdAt as number,
           };
           if (typeof o.reporterDisplay === "string") row.reporterDisplay = o.reporterDisplay;
@@ -1653,10 +1695,15 @@ export default function AdminClient({
                         </div>
                       ) : null}
                       <div className="mt-1.5 text-xs text-black/60">
-                        Репортёр:{" "}
-                        <Link href={`/profile/${encodeURIComponent(r.reporterId)}`} className="font-medium text-black/70 underline decoration-black/15 hover:text-black">
-                          {resolveReportReporterDisplay(r)}
-                        </Link>
+                        Отправитель:{" "}
+                        {r.reporterId === "anonymous" ? (
+                          <span className="font-medium text-black/70">Аноним</span>
+                        ) : (
+                          <Link href={`/profile/${encodeURIComponent(r.reporterId)}`} className="font-medium text-black/70 underline decoration-black/15 hover:text-black">
+                            {resolveReportReporterDisplay(r)}
+                          </Link>
+                        )}
+                        {r.resolution === "reviewed" ? " · Проверена" : r.resolution === "resolved" ? " · Решена" : ""}
                       </div>
                       {targetUid ? (
                         <div className="mt-1 text-xs text-black/60">
@@ -1722,7 +1769,39 @@ export default function AdminClient({
                         type="button"
                         className={adminReportActionBtn}
                         onClick={() => {
-                          void fetch(`/api/admin/reports/${encodeURIComponent(r.id)}/dismiss`, { method: "POST" }).then((res) => {
+                          void fetch(`/api/admin/reports/${encodeURIComponent(r.id)}/resolution`, {
+                            method: "POST",
+                            credentials: "include",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({ resolution: "reviewed" }),
+                          }).then((res) => {
+                            if (res.ok) bumpReports();
+                          });
+                        }}
+                      >
+                        Проверена
+                      </button>
+                      <button
+                        type="button"
+                        className={adminReportActionBtn}
+                        onClick={() => {
+                          void fetch(`/api/admin/reports/${encodeURIComponent(r.id)}/resolution`, {
+                            method: "POST",
+                            credentials: "include",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({ resolution: "resolved" }),
+                          }).then((res) => {
+                            if (res.ok) bumpReports();
+                          });
+                        }}
+                      >
+                        Решена
+                      </button>
+                      <button
+                        type="button"
+                        className={adminReportActionBtn}
+                        onClick={() => {
+                          void fetch(`/api/admin/reports/${encodeURIComponent(r.id)}/dismiss`, { method: "POST", credentials: "include" }).then((res) => {
                             if (res.ok) bumpReports();
                           });
                         }}
@@ -1755,6 +1834,20 @@ export default function AdminClient({
         </div>
       ) : (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-black/10 bg-white px-4 py-3 text-sm">
+            <span className="font-semibold text-black/80">Создать объявление:</span>
+            <Link href="/post/task" className="text-orange-600 hover:underline">
+              Задача
+            </Link>
+            <span className="text-black/25">·</span>
+            <Link href="/post/service" className="text-orange-600 hover:underline">
+              Услуга
+            </Link>
+            <span className="text-black/25">·</span>
+            <Link href="/post/product" className="text-orange-600 hover:underline">
+              Товар
+            </Link>
+          </div>
           <div className="flex flex-wrap gap-2">
             {listingModerationTabs.map(({ key, label, count }) => {
               const active = listingTab === key;
@@ -1775,6 +1868,12 @@ export default function AdminClient({
               );
             })}
           </div>
+          <input
+            value={listingQuery}
+            onChange={(e) => setListingQuery(e.target.value)}
+            placeholder="Поиск по названию, ID, категории, автору или городу"
+            className="h-11 w-full rounded-2xl border border-black/15 bg-white px-4 text-sm outline-none focus:border-black/30"
+          />
           <div className="grid gap-4 md:grid-cols-2">
             {filtered.map((l) => (
               <ListingCard
@@ -1784,18 +1883,15 @@ export default function AdminClient({
                   (l.authorPublicName ?? "").trim() || ownerLabelById.get((l.ownerId ?? "").trim()) || ""
                 }
                 onPublish={() => void setStatus(l.id, "approved").catch(() => {})}
-                onReject={() => void setStatus(l.id, "rejected").catch(() => {})}
+                onUnpublish={() => void setStatus(l.id, "unpublished").catch(() => {})}
+                onDraft={() => void setStatus(l.id, "draft").catch(() => {})}
                 onDelete={() => void deleteListing(l.id).catch(() => {})}
               />
             ))}
             {filtered.length === 0 ? (
               <div className="rounded-3xl border border-dashed border-black/15 bg-white p-6 md:col-span-2">
                 <div className="text-sm text-black/70">
-                  {listingTab === "pending"
-                    ? "Нет объявлений на проверке."
-                    : listingTab === "published"
-                      ? "Нет опубликованных объявлений."
-                      : "Нет отклонённых объявлений."}
+                  {listingQuery.trim() ? "Ничего не найдено." : "В этом разделе пока нет объявлений."}
                 </div>
               </div>
             ) : null}

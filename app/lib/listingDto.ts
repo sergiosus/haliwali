@@ -2,6 +2,7 @@ import type { Listing } from "./listingModel";
 
 type PrivateKeys =
   | "phone"
+  | "contactMaxUrl"
   | "contactPhone"
   | "email"
   | "ownerEmail"
@@ -16,6 +17,7 @@ export function toPublicListingDTO<T extends Listing>(listing: T): PublicListing
   const obj = listing as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = { ...obj };
   delete out.phone;
+  delete out.contactMaxUrl;
   delete out.contactPhone;
   delete out.email;
   delete out.ownerEmail;

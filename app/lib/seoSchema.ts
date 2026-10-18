@@ -85,6 +85,7 @@ export function organizationJsonLd(siteName = "Haliwali"): JsonLd {
     "@context": "https://schema.org",
     "@type": "Organization",
     name: siteName,
+    legalName: "ООО «СМАРИН ГРУПП»",
     url: absoluteUrl("/"),
   };
 }

@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { AdminCatalogManualOffersPanel } from "./AdminCatalogManualOffersPanel";
 import { AdminCatalogPublishedOffersPanel } from "./AdminCatalogPublishedOffersPanel";
 import { AdminCatalogOfferImportClient } from "./import/AdminCatalogOfferImportClient";
 import { AdminCatalogSourceOfferDraftsPanel } from "./import/AdminCatalogSourceOfferDraftsPanel";
 
-export type OfferSubTab = "published" | "import" | "candidates" | "rejected" | "duplicates";
+export type OfferSubTab = "published" | "manual" | "import" | "candidates" | "rejected" | "duplicates";
 
 export function AdminCatalogOffersPanel({
   initialSubTab,
@@ -62,6 +63,7 @@ export function AdminCatalogOffersPanel({
 
   const subTabs: { key: OfferSubTab; label: string; count: number }[] = [
     { key: "published", label: "Опубликованные", count: publishedCount },
+    { key: "manual", label: "Создать вручную", count: 0 },
     { key: "import", label: "Импорт предложений", count: 0 },
     { key: "candidates", label: "Кандидаты предложений", count: candidatesCount },
     { key: "rejected", label: "Отклонённые", count: rejectedCount },
@@ -91,6 +93,10 @@ export function AdminCatalogOffersPanel({
 
       {subTab === "published" ?
         <AdminCatalogPublishedOffersPanel onChanged={refresh} />
+      : null}
+
+      {subTab === "manual" ?
+        <AdminCatalogManualOffersPanel onChanged={refresh} />
       : null}
 
       {subTab === "import" ?

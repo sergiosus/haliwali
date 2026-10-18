@@ -6,6 +6,11 @@ import { fileTypeFromBuffer } from "file-type";
 import { LISTING_PHOTO_ALLOWED_MIMES, LISTING_PHOTO_MAX_BYTES } from "../../lib/listingPhotoLimits";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../lib/serverSession";
+import { adminPrivilegesActive } from "../../lib/serverAdminSession";
+import {
+  isPublicPostingEnabled,
+  PLATFORM_POSTING_DISABLED_MESSAGE,
+} from "../../lib/platformMode";
 
 export const runtime = "nodejs";
 
@@ -24,6 +29,14 @@ export async function POST(req: Request) {
 
   const userId = await getUserIdFromSessionCookie();
   if (!userId) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+
+  const admin = await adminPrivilegesActive();
+  if (!isPublicPostingEnabled() && !admin) {
+    return NextResponse.json(
+      { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
 
   const form = await req.formData();
   const file = form.get("file");

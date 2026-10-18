@@ -20,9 +20,12 @@ import { chatUserBlockedForbidden } from "../../../lib/serverChatUserBlock";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   try {
     const csrf = denyIfMutationOriginForbidden(req);
     if (csrf) return csrf;

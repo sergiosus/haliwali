@@ -5,9 +5,12 @@ import { isCompanyConversationParticipant } from "../../../../lib/serverCompanyC
 import { isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const uid = ((await getUserIdFromSessionCookie()) ?? "").trim();
   if (!uid) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
@@ -22,6 +25,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 

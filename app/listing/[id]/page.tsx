@@ -27,7 +27,8 @@ import { recordListingViewOnce } from "../../lib/listingViewClient";
 import { listingPath } from "../../lib/seo";
 import { ListingStatsModal } from "../../components/ListingStatsModal";
 import { ListingAttributesSummary } from "../../components/ListingAttributesSummary";
-
+import { usePlatformMode } from "../../lib/usePlatformMode";
+import { ListingPublicContacts } from "../../components/ListingPublicContacts";
 export default function ListingPage() {
   const params = useParams<{ id: string }>();
   const slugOrId = params?.id ?? "";
@@ -148,6 +149,9 @@ function ListingDetail({
   const [statsOpen, setStatsOpen] = useState(false);
   const ownerId = listing.ownerId?.trim() ?? "";
   const auth = useAuth();
+  const { publicChatEnabled, loaded: chatReady } = usePlatformMode();
+  const showInternalChat = chatReady && publicChatEnabled;
+  const hasPublicContact = listing.contactPhonePublic === true || listing.contactMaxPublic === true;
   const viewerId = auth.status === "ready" ? (auth.userId ?? "").trim() : "";
   const viewerIsOwner = Boolean(viewerId && ownerId && viewerId === ownerId);
   // Phone system removed: communication is chat + audio call inside the service.
@@ -541,7 +545,8 @@ function ListingDetail({
             </div>
 
             <div className="mt-3 flex items-start justify-between gap-3 border-t border-black/10 pt-3">
-              <div className="flex shrink-0 items-center gap-3">
+              <div className="flex min-w-0 flex-1 flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                {showInternalChat ? (
                 <button
                   type="button"
                   className="inline-flex h-10 items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white hover:bg-orange-600"
@@ -558,6 +563,12 @@ function ListingDetail({
                 >
                   Написать
                 </button>
+                ) : null}
+                <ListingPublicContacts
+                  listingId={listing.id}
+                  phoneAvailable={listing.contactPhonePublic === true}
+                  maxAvailable={listing.contactMaxPublic === true}
+                />
                 <ListingFavoriteButton listingId={listing.id} />
               </div>
               <div className="min-w-0 flex-1 text-right text-sm leading-tight text-black/50">
@@ -577,7 +588,13 @@ function ListingDetail({
               </div>
             </div>
 
-            <div className="mt-2 text-sm text-black/55">Связь через чат внутри сервиса</div>
+            <div className="mt-2 text-sm text-black/55">
+              {showInternalChat
+                ? "Связь через чат внутри сервиса"
+                : hasPublicContact
+                  ? "Свяжитесь с автором через контакты в этом объявлении."
+                  : "Контакты для этого объявления не указаны."}
+            </div>
           </div>
         </main>
       </div>

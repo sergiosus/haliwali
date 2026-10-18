@@ -44,7 +44,10 @@ export function listingsSubmitUserMessage(error: unknown): string | null {
 function redactListingForLogs(listing: Listing) {
   const out = { ...listing } as Record<string, unknown>;
   // Never log phone in production.
-  if (process.env.NODE_ENV === "production") delete out.phone;
+  if (process.env.NODE_ENV === "production") {
+    delete out.phone;
+    delete out.contactMaxUrl;
+  }
   return out;
 }
 

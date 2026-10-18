@@ -29,6 +29,8 @@ export type ReportRecord = {
   createdAt: number;
   /** Moderation: dismissed complaints are hidden from the admin inbox. */
   dismissed?: boolean;
+  /** reviewed | resolved | empty while the complaint is still open. */
+  resolution?: string;
 };
 
 async function ensureDir(filePath: string) {
@@ -260,8 +262,10 @@ export async function readAllReports(limit = 500): Promise<ReportRecord[]> {
       comment: string;
       created_at: number;
       dismissed: boolean;
+      resolution: string | null;
     }>(
-      `SELECT id, reporter_id, target_type, target_id, reason, comment, created_at, dismissed
+      `SELECT id, reporter_id, target_type, target_id, reason, comment, created_at, dismissed,
+              COALESCE(resolution, '') AS resolution
        FROM reports
        ORDER BY created_at DESC
        LIMIT $1`,
@@ -276,6 +280,7 @@ export async function readAllReports(limit = 500): Promise<ReportRecord[]> {
       comment: r.comment,
       createdAt: Number(r.created_at),
       ...(r.dismissed ? { dismissed: true } : {}),
+      ...(r.resolution ? { resolution: r.resolution } : {}),
     }));
   }
   assertFileStoreNotUsedInProduction("serverTrustStore.readAllReports.fileFallback", { path: REPORTS_PATH });
@@ -326,6 +331,17 @@ export async function dismissReportById(reportId: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function setReportResolution(reportId: string, resolution: "reviewed" | "resolved"): Promise<boolean> {
+  const id = (reportId ?? "").trim();
+  if (!id) return false;
+  if (usesPostgres()) {
+    const res = await getPool().query(`UPDATE reports SET resolution = $2 WHERE id = $1`, [id, resolution]);
+    return (res.rowCount ?? 0) > 0;
+  }
+  assertFileStoreNotUsedInProduction("serverTrustStore.setReportResolution.fileFallback", { path: REPORTS_PATH });
+  return false;
 }
 
 /** Permanently remove one report line from jsonl (admin). */

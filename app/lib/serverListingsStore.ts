@@ -15,8 +15,13 @@ export function isPublicModerationStatus(status: string): boolean {
 /** Strip sensitive fields for non-owners (defense in depth; API uses this for mixed bootstrap). */
 export function listingForPublicViewer(listing: Listing): Listing {
   const raw = JSON.parse(JSON.stringify(listing)) as Listing;
+  const phonePublic = raw.contactPhonePublic === true && (raw.phone ?? "").replace(/\D/g, "").length >= 7;
+  const maxPublic = raw.contactMaxPublic === true && /^https:\/\/(www\.)?max\.ru(\/|$)/i.test((raw.contactMaxUrl ?? "").trim());
   delete (raw as { phone?: string }).phone;
+  delete (raw as { contactMaxUrl?: string }).contactMaxUrl;
   delete (raw as { editToken?: string }).editToken;
+  raw.contactPhonePublic = phonePublic;
+  raw.contactMaxPublic = maxPublic;
   if (!raw.addressPublic) {
     delete raw.address;
     delete raw.latitude;

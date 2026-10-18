@@ -73,14 +73,14 @@ export function formatListingCardAuthor(args: {
   const fromSnap = sanitizeAuthorToken((`${args.storedAuthorName ?? ""}`).trim());
 
   const resolvedAuthor =
-    fromLive.trim() ?
+    fromSnap.trim() ?
+      fromSnap.trim()
+    : fromLive.trim() ?
       fromLive.trim()
     : fromApiIdentity.trim() ?
       fromApiIdentity.trim()
     : fromApiProfileName.trim() ?
       fromApiProfileName.trim()
-    : fromSnap.trim() ?
-      fromSnap.trim()
     : LISTING_AUTHOR_FALLBACK_LABEL;
 
   if (process.env.NODE_ENV === "development" && typeof window !== "undefined") {
@@ -118,6 +118,19 @@ export function getListingAuthorDisplayName(
     `${listing.authorPublicName ?? ""}`.trim() ||
     (typeof listing.authorName === "string" ? listing.authorName.trim() : "") ||
     undefined;
+
+  if (ownerSnap) {
+    return formatListingCardAuthor({
+      storedAuthorName: ownerSnap,
+      debugListingMeta: listing.id ?
+        {
+          id: listing.id,
+          ownerId: ownerIdRaw || listing.ownerId,
+          authorPublicName: ownerSnap,
+        }
+      : null,
+    });
+  }
 
   if (ownerIdRaw && usersById?.has(ownerIdRaw)) {
     const src = usersById.get(ownerIdRaw)!;

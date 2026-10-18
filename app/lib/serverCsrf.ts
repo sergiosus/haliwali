@@ -39,26 +39,51 @@ function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
+function originFromReferer(referer: string | null): string | null {
+  if (!referer?.trim()) return null;
+  try {
+    const u = new URL(referer.trim());
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * For POST/PUT/PATCH/DELETE: if `Origin` is sent and does not match configured site URLs
- * (or loopback in development), reject with 403.
- *
- * Requests with no `Origin` header are allowed (CLI, some proxies, uncommon clients).
+ * For POST/PUT/PATCH/DELETE: require a trusted `Origin` (or `Referer` host in production)
+ * matching configured site URLs (or loopback in development).
  */
 export function denyIfMutationOriginForbidden(req: Request): NextResponse | null {
   const method = (req.method ?? "GET").toUpperCase();
   if (!MUTATING.has(method)) return null;
 
-  const originHdr = req.headers.get("origin");
-  if (!originHdr?.trim()) return null;
-
-  const origin = originHdr.trim();
-  if (/^null$/i.test(origin)) return null;
-
-  if (process.env.NODE_ENV !== "production" && isLoopbackOrigin(origin)) return null;
-
   const allowed = allowedMutationOrigins();
-  if (allowed.has(origin)) return null;
+  const originHdr = req.headers.get("origin")?.trim() ?? "";
+  const fromReferer = originFromReferer(req.headers.get("referer"));
 
-  return NextResponse.json({ error: "FORBIDDEN", message: "Недопустимый запрос (origin)." }, { status: 403 });
+  if (originHdr) {
+    if (/^null$/i.test(originHdr)) {
+      if (process.env.NODE_ENV === "production") {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "Недопустимый запрос (origin)." },
+          { status: 403 },
+        );
+      }
+      return null;
+    }
+    if (process.env.NODE_ENV !== "production" && isLoopbackOrigin(originHdr)) return null;
+    if (allowed.has(originHdr)) return null;
+    return NextResponse.json({ error: "FORBIDDEN", message: "Недопустимый запрос (origin)." }, { status: 403 });
+  }
+
+  // No Origin: in production require Referer matching allowed site origins.
+  if (process.env.NODE_ENV === "production") {
+    if (fromReferer && allowed.has(fromReferer)) return null;
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "Недопустимый запрос (origin)." },
+      { status: 403 },
+    );
+  }
+
+  return null;
 }

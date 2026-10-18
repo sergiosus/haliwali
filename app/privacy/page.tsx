@@ -37,13 +37,17 @@ export default function PrivacyPage() {
                 <h2 className="text-[17px] font-semibold text-black md:text-lg">Оператор</h2>
                 <p>
                   Оператор персональных данных:{" "}
-                  <span className="font-medium text-black/90">ООО «ГРИНЕКС ТРЕЙД»</span>.
+                  <span className="font-medium text-black/90">
+                    Общество с ограниченной ответственностью «СМАРИН ГРУПП» (ООО «СМАРИН ГРУПП»)
+                  </span>
+                  .
                 </p>
                 <p>
-                  Email:{" "}
-                  <a href="mailto:info@grinextrade.ru" className={linkClass}>
-                    info@grinextrade.ru
-                  </a>
+                  Юридический адрес, ОГРН, ИНН, КПП и сведения о руководителе опубликованы на странице{" "}
+                  <Link href="/legal-info" className={linkClass}>
+                    «Юридическая информация»
+                  </Link>
+                  .
                 </p>
                 <p>
                   Сайт:{" "}

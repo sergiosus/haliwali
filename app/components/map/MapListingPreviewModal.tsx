@@ -19,6 +19,8 @@ import { appendReturnUrlQuery } from "../../lib/returnNavigation";
 import { listingPath } from "../../lib/seo";
 import { isLoggedIn as isLoggedInAuth, useAuth } from "../../lib/auth";
 import type { PublicAuthorHint } from "../../lib/useCompactListingEnrichment";
+import { ListingPublicContacts } from "../ListingPublicContacts";
+import { usePlatformMode } from "../../lib/usePlatformMode";
 
 function typeSectionRu(t: Listing["type"]) {
   if (t === "task") return "Задача";
@@ -78,6 +80,9 @@ export function MapListingPreviewModal({
 }) {
   const router = useRouter();
   const auth = useAuth();
+  const { publicChatEnabled, loaded: chatReady } = usePlatformMode();
+  const showInternalChat = chatReady && publicChatEnabled;
+  const hasPublicContact = listing?.contactPhonePublic === true || listing?.contactMaxPublic === true;
   const currentUserId = auth.status === "ready" ? (auth.userId ?? "").trim() : "";
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sellerPublic, setSellerPublic] = useState<SellerPublic | null>(null);
@@ -258,7 +263,13 @@ export function MapListingPreviewModal({
 
           <div className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-black/80">{listing.description}</div>
 
+          <ListingPublicContacts
+            listingId={listing.id}
+            phoneAvailable={listing.contactPhonePublic === true}
+            maxAvailable={listing.contactMaxPublic === true}
+          />
           <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {showInternalChat ? (
             <button
               type="button"
               className="inline-flex h-11 flex-1 items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white hover:bg-orange-600"
@@ -273,6 +284,7 @@ export function MapListingPreviewModal({
             >
               Написать
             </button>
+            ) : null}
             <Link
               href={fullHref}
               className="inline-flex h-11 flex-1 items-center justify-center rounded-2xl border border-black/15 bg-white px-4 text-sm font-semibold text-black/85 hover:bg-black/[0.03]"
@@ -280,7 +292,13 @@ export function MapListingPreviewModal({
               Открыть полностью
             </Link>
           </div>
-          <p className="mt-2 text-xs text-black/45">Связь через чат внутри сервиса</p>
+          <p className="mt-2 text-xs text-black/45">
+            {showInternalChat
+              ? "Связь через чат внутри сервиса"
+              : hasPublicContact
+                ? "Свяжитесь с автором через контакты в этом объявлении."
+                : "Контакты для этого объявления не указаны."}
+          </p>
         </div>
       </div>
 

@@ -7,6 +7,7 @@ import {
 import { denyIfMutationOriginForbidden } from "../../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 function parsePeerUserId(req: Request, body?: Record<string, unknown>): string {
@@ -21,6 +22,8 @@ function parsePeerUserId(req: Request, body?: Record<string, unknown>): string {
 }
 
 export async function GET(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const uid = ((await getUserIdFromSessionCookie()) ?? "").trim();
   if (!uid) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
@@ -41,6 +44,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 
@@ -65,6 +70,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 

@@ -10,6 +10,7 @@ import {
 import { catalogYandexMapsHref } from "../../lib/catalogMapLinks";
 import { companyPublicPath } from "../../lib/seoRoutes";
 import { catalogCategoryVisual } from "../../lib/catalogVisual";
+import { usePlatformMode } from "../../lib/usePlatformMode";
 
 function Stars({ rating }: { rating: number | null }) {
   if (rating == null) {
@@ -24,7 +25,11 @@ function Stars({ rating }: { rating: number | null }) {
 
 export function CatalogCompanyCard({ company }: { company: CatalogCompanyListItem }) {
   const visual = catalogCategoryVisual(company.categorySlug);
-  const canMessageCompany = company.profileStatus === "verified" && Boolean(company.id && company.claimedByUserId);
+  const { publicChatEnabled } = usePlatformMode();
+  const canMessageCompany =
+    publicChatEnabled &&
+    company.profileStatus === "verified" &&
+    Boolean(company.id && company.claimedByUserId);
   const originView = catalogCompanyOriginView(company);
   const mapHref = catalogYandexMapsHref(company);
   const hasFooterAction = canMessageCompany || Boolean(company.website || company.phone || mapHref);

@@ -4,16 +4,17 @@ import { getCompanyConversation, isCompanyConversationParticipant } from "../../
 import { denyIfMutationOriginForbidden } from "../../../../lib/serverCsrf";
 import { getListingConversation, isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
-import { isAdminAuthed } from "../../../../lib/serverAdminSession";
+import { adminPrivilegesActive } from "../../../../lib/serverAdminSession";
 import { extractChatAiTasks, type ChatTaskExtractionMessage } from "../../../../lib/serverChatAiTasks";
 import { listChatAiTasks, normalizeAiTaskDraft, saveChatAiTasks } from "../../../../lib/serverChatAiTasksStore";
 import { listChatVoiceTranscripts } from "../../../../lib/serverChatVoiceTranscripts";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 async function authorize(chatId: string): Promise<{ ok: true; userId: string; isAdmin: boolean } | { ok: false; status: number; error: string }> {
   const userId = ((await getUserIdFromSessionCookie()) ?? "").trim();
-  const admin = await isAdminAuthed();
+  const admin = await adminPrivilegesActive();
   if (!userId && !admin) return { ok: false, status: 401, error: "UNAUTHORIZED" };
   if (!chatId.trim()) return { ok: false, status: 400, error: "BAD_REQUEST" };
   if (admin) return { ok: true, userId: userId || "admin", isAdmin: true };
@@ -55,6 +56,8 @@ async function loadDoneTranscripts(chatId: string) {
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const { chatId: raw } = await ctx.params;
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorize(chatId);
@@ -72,6 +75,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 

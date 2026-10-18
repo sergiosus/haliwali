@@ -38,12 +38,22 @@ type PostPageLocationPublishExtras = {
 import { isUploadFail } from "../../lib/uploadClient";
 import { listingsSubmitUserMessage } from "../../lib/listings";
 import { ListingAttributesFields } from "../../components/ListingAttributesFields";
+import { PostAccessGate } from "../../components/PostAccessGate";
+import { AdminListingContactFields } from "../../components/AdminListingContactFields";
 import {
   sanitizeListingAttributesForListing,
   type ListingAttributes,
 } from "../../lib/listingAttributes";
 
 export default function PostServicePage() {
+  return (
+    <PostAccessGate>
+      <PostServicePageInner />
+    </PostAccessGate>
+  );
+}
+
+function PostServicePageInner() {
   const router = useRouter();
   const titleRef = useRef<HTMLInputElement | null>(null);
   const { addListing, findByEditToken } = useListingsStore();
@@ -68,6 +78,10 @@ export default function PostServicePage() {
       longitude?: number;
       phone: string;
       photos: string[];
+      authorPublicName?: string;
+      contactPhonePublic?: boolean;
+      contactMaxPublic?: boolean;
+      contactMaxUrl?: string;
       attributes?: ListingAttributes;
     } & PostPageLocationPublishExtras,
   ) {
@@ -123,6 +137,10 @@ export default function PostServicePage() {
       latitude: hasGeo ? form.latitude : undefined,
       longitude: hasGeo ? form.longitude : undefined,
       phone: form.phone,
+      ...(form.authorPublicName?.trim() ? { authorPublicName: form.authorPublicName.trim() } : {}),
+      contactPhonePublic: form.contactPhonePublic === true,
+      contactMaxPublic: form.contactMaxPublic === true,
+      ...(form.contactMaxUrl?.trim() ? { contactMaxUrl: form.contactMaxUrl.trim() } : {}),
       location: form.city
         ? {
             city: locNorm.city,
@@ -242,6 +260,10 @@ function ServicePostForm({
     longitude?: number;
     phone: string;
     photos: string[];
+    authorPublicName?: string;
+    contactPhonePublic?: boolean;
+    contactMaxPublic?: boolean;
+    contactMaxUrl?: string;
     attributes?: ListingAttributes;
   } & PostPageLocationPublishExtras) => void | Promise<void>;
   onNeedAuth: (resume: () => void) => void;
@@ -265,6 +287,10 @@ function ServicePostForm({
     consent?: string;
   }>({});
   const [phone, setPhone] = useState("");
+  const [authorPublicName, setAuthorPublicName] = useState("");
+  const [contactMaxUrl, setContactMaxUrl] = useState("");
+  const [contactPhonePublic, setContactPhonePublic] = useState(false);
+  const [contactMaxPublic, setContactMaxPublic] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [consent, setConsent] = useState(false);
@@ -351,6 +377,10 @@ function ServicePostForm({
                 longitude: selectedLocation?.longitude,
                 phone: phone.trim(),
                 photos: urls,
+                ...(authorPublicName.trim() ? { authorPublicName: authorPublicName.trim() } : {}),
+                contactPhonePublic,
+                contactMaxPublic,
+                ...(contactMaxUrl.trim() ? { contactMaxUrl: contactMaxUrl.trim() } : {}),
                 source: selectedLocation?.source ?? "suggestion",
               });
             } catch (err: unknown) {
@@ -486,6 +516,22 @@ function ServicePostForm({
         {errors.location ? <div className="mt-2 text-sm text-red-700">{errors.location}</div> : null}
       </div>
 
+      <AdminListingContactFields
+        draft={{
+          authorPublicName,
+          contactMaxUrl,
+          contactPhonePublic,
+          contactMaxPublic,
+        }}
+        onChange={(next) => {
+          setAuthorPublicName(next.authorPublicName);
+          setContactMaxUrl(next.contactMaxUrl);
+          setContactPhonePublic(next.contactPhonePublic);
+          setContactMaxPublic(next.contactMaxPublic);
+        }}
+        onApplyPhone={setPhone}
+      />
+
       <div ref={phoneWrapRef} className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 sm:gap-x-6">
         <Field label="Телефон">
         <Input
@@ -497,7 +543,7 @@ function ServicePostForm({
           className={errors.phone ? "border-red-300 focus:ring-red-200" : undefined}
         />
         <div className="mt-1 text-xs text-black/50">
-          Телефон используется только для служебной связи и не показывается другим пользователям.
+          Телефон виден посетителям только если для этого объявления включено «Показывать телефон».
         </div>
         {errors.phone ? <div className="mt-1 text-sm text-red-700">{errors.phone}</div> : null}
         </Field>

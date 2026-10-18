@@ -23,6 +23,13 @@ import {
 } from "../../../lib/serverListingsStore";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { diagnoseListingBodyReject, parseListingBody } from "../route";
+import {
+  isPublicPostingEnabled,
+  PLATFORM_POSTING_DISABLED_MESSAGE,
+} from "../../../lib/platformMode";
+import { resolveListingStatusForWrite } from "../../../lib/listingPublicationStatus";
+import { resolveListingContactWrite } from "../../../lib/listingPublicContact";
+import { getSafePublicName } from "@/lib/utils/getSafePublicName";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,7 +89,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   if (admin && typeof o.status === "string" && typeof o.title !== "string") {
     const st = o.status as ListingStatus;
-    if (st !== "pending" && st !== "auto" && st !== "approved" && st !== "rejected") {
+    if (
+      st !== "pending" &&
+      st !== "auto" &&
+      st !== "approved" &&
+      st !== "rejected" &&
+      st !== "draft" &&
+      st !== "unpublished"
+    ) {
       return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
     }
     const moderationReason = typeof o.moderationReason === "string" ? o.moderationReason : "";
@@ -92,6 +106,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
 
   if (typeof o.dealStatus === "string" && typeof o.title !== "string") {
+    if (!isPublicPostingEnabled() && !admin) {
+      return NextResponse.json(
+        { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+        { status: 403 },
+      );
+    }
     const auth = await assertListingOwnerOrAdmin(id, sessionUserId || null, admin);
     if (!auth.ok) return NextResponse.json({ error: auth.status === 404 ? "NOT_FOUND" : "FORBIDDEN" }, { status: auth.status });
     const curDeal = await getListingById(id);
@@ -109,6 +129,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   const uid = sessionUserId.trim();
   if (!uid) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+
+  if (!isPublicPostingEnabled() && !admin) {
+    return NextResponse.json(
+      { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
 
   const ownerDb = await readUsersDb(USERS_PATH);
   const ownerUser = ownerDb.usersById[uid];
@@ -160,9 +187,51 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const auth = await assertListingOwnerOrAdmin(id, uid, admin);
   if (!auth.ok) return NextResponse.json({ error: auth.status === 404 ? "NOT_FOUND" : "FORBIDDEN" }, { status: auth.status });
   if (!prevFull) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
-  let listing = persistAuthorPublicNameOnListingUpdate(prevFull, parsed, ownerUser);
+
+  const status = resolveListingStatusForWrite({
+    clientStatus: parsed.status,
+    isAdmin: admin,
+    previousStatus: prevFull.status,
+    mode: "replace",
+  });
+
+  const bodyRec = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const contact = resolveListingContactWrite({
+    isAdmin: admin,
+    body: bodyRec,
+    draftPhone: parsed.phone ?? "",
+    draftAuthorPublicName: parsed.authorPublicName,
+    previous: prevFull,
+  });
+  if (!contact.ok) {
+    return NextResponse.json({ error: contact.error, message: contact.message }, { status: 400 });
+  }
+  let listing = persistAuthorPublicNameOnListingUpdate(prevFull, { ...parsed, status }, ownerUser);
+  if (!("photos" in bodyRec)) {
+    listing = { ...listing, photos: prevFull.photos ?? [] };
+  }
   listing = {
     ...listing,
+    phone: contact.phone,
+    contactPhonePublic: contact.contactPhonePublic,
+    contactMaxPublic: contact.contactMaxPublic,
+    contactMaxUrl: contact.contactMaxUrl,
+    ...(contact.authorPublicName
+      ? {
+          authorPublicName: getSafePublicName({
+            userId: uid,
+            name: contact.authorPublicName,
+            displayName: contact.authorPublicName,
+          }),
+        }
+      : {}),
+  };
+  listing = {
+    ...listing,
+    ownerId: prevFull.ownerId,
+    editToken: prevFull.editToken,
+    createdAt: prevFull.createdAt,
+    status,
     listingLifecycle: prevFull.listingLifecycle,
     deletedAt: prevFull.deletedAt,
     deletePermanentlyAt: prevFull.deletePermanentlyAt,
@@ -191,6 +260,12 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
   if (!id) return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
 
   const admin = await adminPrivilegesActive();
+  if (!isPublicPostingEnabled() && !admin) {
+    return NextResponse.json(
+      { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
   const sessionUserId = (await getUserIdFromSessionCookie()) ?? "";
   const auth = await assertListingOwnerOrAdmin(id, sessionUserId || null, admin);
   if (!auth.ok) return NextResponse.json({ error: auth.status === 404 ? "NOT_FOUND" : "FORBIDDEN" }, { status: auth.status });

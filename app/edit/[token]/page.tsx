@@ -26,6 +26,8 @@ import {
   listingEditSaveErrorMessage,
   normalizeListingPhotosForSave,
 } from "../../lib/listingEditSave";
+import { AdminListingContactFields } from "../../components/AdminListingContactFields";
+import { useAdminPrivileges } from "../../lib/useAdminPrivileges";
 
 /** Saved gallery URL vs local file queued for upload (preview via `objectUrl` only — never persisted). */
 type EditPhotoSlot =
@@ -45,11 +47,12 @@ export default function EditPage() {
   const params = useParams<{ token: string }>();
   const token = params?.token ?? "";
   const auth = useAuth();
+  const { privileged, loaded: adminLoaded } = useAdminPrivileges();
   const { loaded, findByEditToken, updateListing } = useListingsStore();
 
   const listing = useMemo(() => (token ? findByEditToken(token) : null), [findByEditToken, token]);
 
-  if (!loaded) {
+  if (!loaded || auth.status !== "ready" || !adminLoaded) {
     return (
       <div className="min-h-full bg-white text-black">
         <div className="mx-auto w-full max-w-3xl px-4 py-10">Загрузка…</div>
@@ -72,16 +75,9 @@ export default function EditPage() {
     );
   }
 
-  if (auth.status !== "ready") {
-    return (
-      <div className="min-h-full bg-white text-black">
-        <div className="mx-auto w-full max-w-3xl px-4 py-10">Загрузка…</div>
-      </div>
-    );
-  }
-
   const currentUserId = auth.userId ?? "";
-  if (!currentUserId || listing.ownerId !== currentUserId) {
+  const isOwner = Boolean(currentUserId) && listing.ownerId === currentUserId;
+  if (!isOwner && !privileged) {
     return (
       <div className="min-h-full bg-white text-black">
         <div className="mx-auto w-full max-w-3xl px-4 py-10">
@@ -163,6 +159,12 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
   });
   const [locationMsg, setLocationMsg] = useState<string | null>(null);
   const [phone, setPhone] = useState(listing.phone ?? "");
+  const { privileged } = useAdminPrivileges();
+  const [authorPublicName, setAuthorPublicName] = useState(listing.authorPublicName ?? "");
+  const [contactMaxUrl, setContactMaxUrl] = useState(listing.contactMaxUrl ?? "");
+  const [contactPhonePublic, setContactPhonePublic] = useState(listing.contactPhonePublic === true);
+  const [contactMaxPublic, setContactMaxPublic] = useState(listing.contactMaxPublic === true);
+  const [adminStatus, setAdminStatus] = useState(listing.status);
   const [photoSlots, setPhotoSlots] = useState<EditPhotoSlot[]>(() =>
     (listing.photos ?? []).map((url) => ({ kind: "saved" as const, url })),
   );
@@ -203,9 +205,37 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
       address.trim() !== baseline.address ||
       (selectedLocation?.latitude ?? undefined) !== baseline.latitude ||
       (selectedLocation?.longitude ?? undefined) !== baseline.longitude ||
-      phone.trim() !== baseline.phone
+      phone.trim() !== baseline.phone ||
+      (privileged &&
+        (authorPublicName.trim() !== (listing.authorPublicName ?? "").trim() ||
+          contactPhonePublic !== (listing.contactPhonePublic === true) ||
+          contactMaxPublic !== (listing.contactMaxPublic === true) ||
+          contactMaxUrl.trim() !== (listing.contactMaxUrl ?? "").trim() ||
+          adminStatus !== listing.status))
     );
-  }, [title, description, categoryName, address, selectedLocation, phone, photoSlots, baseline]);
+  }, [
+    title,
+    description,
+    categoryName,
+    address,
+    selectedLocation,
+    phone,
+    photoSlots,
+    baseline,
+    privileged,
+    authorPublicName,
+    contactPhonePublic,
+    contactMaxPublic,
+    contactMaxUrl,
+    adminStatus,
+    listing.authorPublicName,
+    listing.contactPhonePublic,
+    listing.contactMaxPublic,
+    listing.contactMaxUrl,
+    listing.status,
+    attributes,
+    listing.attributes,
+  ]);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -213,12 +243,17 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
     return () => window.clearTimeout(t);
   }, [saveSuccess]);
 
-  const categoryOptions =
-    listing.type === "task"
-      ? taskCategories
-      : listing.type === "service"
-        ? serviceCategories
-        : productCategories;
+  const categoryOptions = useMemo(() => {
+    const base =
+      listing.type === "task"
+        ? taskCategories
+        : listing.type === "service"
+          ? serviceCategories
+          : productCategories;
+    const current = listing.categoryName.trim();
+    if (current && !base.includes(current)) return [current, ...base];
+    return base;
+  }, [listing.categoryName, listing.type]);
 
   return (
     <div className="min-h-full bg-white text-black">
@@ -236,8 +271,10 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
         <header className="py-8">
           <div className="text-lg font-semibold tracking-tight">Редактирование объявления</div>
           <div className="mt-2 text-sm text-black/60">
-            Статус может измениться после повторной проверки:{" "}
-            <span className="font-medium text-black">{statusRu(listing.status)}</span>
+            {privileged
+              ? "Идентификатор и публичный адрес объявления сохраняются."
+              : "Статус может измениться после повторной проверки:"}{" "}
+            <span className="font-medium text-black">{statusRu(privileged ? adminStatus : listing.status)}</span>
           </div>
         </header>
 
@@ -302,12 +339,15 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
                     categoryName: categoryName.trim(),
                   });
 
-                  const nextStatus =
-                    moderation.status === "pending"
+                  const nextStatus = privileged
+                    ? adminStatus
+                    : moderation.status === "pending"
                       ? "pending"
                       : listing.status === "approved"
                         ? "approved"
-                        : "auto";
+                        : listing.status === "draft" || listing.status === "unpublished" || listing.status === "rejected"
+                          ? listing.status
+                          : "auto";
 
                   const lat = selectedLocation?.latitude;
                   const lng = selectedLocation?.longitude;
@@ -340,6 +380,14 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
                     latitude: hasGeo ? lat : undefined,
                     longitude: hasGeo ? lng : undefined,
                     phone: phone.trim(),
+                    ...(privileged
+                      ? {
+                          authorPublicName: authorPublicName.trim(),
+                          contactPhonePublic,
+                          contactMaxPublic,
+                          contactMaxUrl: contactMaxUrl.trim(),
+                        }
+                      : {}),
                     photos: finalPhotos,
                     status: nextStatus,
                     moderationReason: moderation.moderationReason ?? "",
@@ -470,6 +518,34 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
                 {errors.location ? <div className="mt-2 text-sm text-red-700">{errors.location}</div> : null}
               </div>
 
+              {privileged ? (
+                <Field label="Статус публикации">
+                  <select
+                    value={adminStatus}
+                    onChange={(e) => setAdminStatus(e.target.value as Listing["status"])}
+                    className="h-11 w-full rounded-2xl border border-black/15 bg-white px-4 text-sm outline-none focus:border-black/30 focus:ring-2 focus:ring-[rgba(255,122,0,0.25)]"
+                  >
+                    <option value="draft">Черновик</option>
+                    <option value="pending">На проверке</option>
+                    {adminStatus === "auto" ? <option value="auto">Опубликовано</option> : null}
+                    <option value="approved">Опубликовано</option>
+                    <option value="unpublished">Снято с публикации</option>
+                    <option value="rejected">Отклонено</option>
+                  </select>
+                </Field>
+              ) : null}
+
+              <AdminListingContactFields
+                draft={{ authorPublicName, contactMaxUrl, contactPhonePublic, contactMaxPublic }}
+                onChange={(next) => {
+                  setAuthorPublicName(next.authorPublicName);
+                  setContactMaxUrl(next.contactMaxUrl);
+                  setContactPhonePublic(next.contactPhonePublic);
+                  setContactMaxPublic(next.contactMaxPublic);
+                }}
+                onApplyPhone={setPhone}
+              />
+
               <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 sm:gap-x-6">
                 <Field label="Телефон">
                   <Input
@@ -548,6 +624,9 @@ function EditForm({ listing, onSave }: { listing: Listing; onSave: (next: Listin
 
 function statusRu(status: Listing["status"]) {
   if (status === "pending") return "На проверке";
+  if (status === "draft") return "Черновик";
+  if (status === "unpublished") return "Снято с публикации";
+  if (status === "rejected") return "Отклонено";
   if (status === "auto" || status === "approved") return "Опубликовано";
   return "Отклонено";
 }

@@ -1,7 +1,8 @@
- "use client";
+"use client";
 
 import Link from "next/link";
 import { useEffect } from "react";
+import { usePlatformMode } from "../lib/usePlatformMode";
 
 export function AuthRequiredModal({
   open,
@@ -12,6 +13,8 @@ export function AuthRequiredModal({
   onClose: () => void;
   nextPath: string;
 }) {
+  const { publicRegistrationEnabled, loaded } = usePlatformMode();
+
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -26,13 +29,14 @@ export function AuthRequiredModal({
   const safeNext = nextPath.startsWith("/") ? nextPath : "/";
   const loginHref = `/login?next=${encodeURIComponent(safeNext)}`;
   const regHref = `/login?tab=register&next=${encodeURIComponent(safeNext)}`;
+  const showRegister = !loaded || publicRegistrationEnabled;
 
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Войдите или зарегистрируйтесь"
+      aria-label={showRegister ? "Войдите или зарегистрируйтесь" : "Войдите в аккаунт"}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -47,8 +51,14 @@ export function AuthRequiredModal({
           ×
         </button>
 
-        <div className="text-lg font-semibold tracking-tight">Войдите или зарегистрируйтесь</div>
-        <div className="mt-2 text-sm text-black/60">Чтобы написать продавцу или посмотреть телефон</div>
+        <div className="text-lg font-semibold tracking-tight">
+          {showRegister ? "Войдите или зарегистрируйтесь" : "Войдите в аккаунт"}
+        </div>
+        <div className="mt-2 text-sm text-black/60">
+          {showRegister
+            ? "Чтобы написать продавцу или посмотреть телефон"
+            : "Для доступа к личному кабинету войдите в существующий аккаунт"}
+        </div>
 
         <div className="mt-5 grid gap-2">
           <Link
@@ -57,12 +67,14 @@ export function AuthRequiredModal({
           >
             Войти
           </Link>
-          <Link
-            href={regHref}
-            className="inline-flex h-11 items-center justify-center rounded-2xl border border-black/15 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
-          >
-            Регистрация
-          </Link>
+          {showRegister ? (
+            <Link
+              href={regHref}
+              className="inline-flex h-11 items-center justify-center rounded-2xl border border-black/15 bg-white px-4 text-sm font-semibold text-black hover:bg-black/5"
+            >
+              Регистрация
+            </Link>
+          ) : null}
         </div>
       </div>
     </div>

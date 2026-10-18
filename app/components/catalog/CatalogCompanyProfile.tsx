@@ -16,6 +16,7 @@ import { formatCoverageText } from "../../lib/catalogCompanyCities";
 import { catalogExternalHref, catalogPublicSourceHref } from "../../lib/catalogExternalLinks";
 import { catalogYandexMapsHref, hasCatalogCoordinates } from "../../lib/catalogMapLinks";
 import { CatalogLegalDisclaimer } from "./CatalogLegalDisclaimer";
+import { usePlatformMode } from "../../lib/usePlatformMode";
 
 const YandexMapPicker = dynamic(
   () => import("../maps/YandexMapPicker").then((m) => m.YandexMapPicker),
@@ -65,7 +66,11 @@ export function CatalogCompanyProfileView({
   const phone = company.contacts.find((c) => c.type === "phone")?.value;
   const coverageText = formatCoverageText(company.serviceCities);
   const isVerified = company.profileStatus === "verified";
-  const canMessageCompany = isVerified && Boolean(company.id && company.claimedByUserId);
+  const { publicChatEnabled } = usePlatformMode();
+  const canMessageCompany =
+    publicChatEnabled &&
+    isVerified &&
+    Boolean(company.id && company.claimedByUserId);
   const originView = catalogCompanyOriginView(company);
   const sourceHref = catalogPublicSourceHref(company.sourceUrl, company.website);
   const mapHref = catalogYandexMapsHref(company);

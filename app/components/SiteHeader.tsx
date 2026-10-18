@@ -30,6 +30,8 @@ import { GlobalHeaderSearch } from "./GlobalHeaderSearch";
 import { SiteModeNav } from "./SiteModeNav";
 import { PostListingMenu } from "./PostListingMenu";
 import AdminLogoutButton from "../admin/AdminLogoutButton";
+import { useAdminPrivileges } from "../lib/useAdminPrivileges";
+import { usePlatformMode } from "../lib/usePlatformMode";
 
 /** Temporary account-menu tap debug: `localStorage.setItem("debugAccountMenu","1")` or development build. */
 function isAccountMenuDebugOn(): boolean {
@@ -85,6 +87,9 @@ export function SiteHeader() {
   const showSiteModeNav = !suppressUserChromeForAdmin;
 
   const auth = useAuth();
+  const { publicRegistrationEnabled, publicChatEnabled, loaded: modeLoaded } = usePlatformMode();
+  const { privileged: adminPrivileged, loaded: adminLoaded } = useAdminPrivileges();
+  const showMessagesMenu = !modeLoaded || !adminLoaded || publicChatEnabled || adminPrivileged;
   const [userLabel, setUserLabel] = useState<string>("");
   const [userAvatar, setUserAvatar] = useState<string>("");
   const [userVerified, setUserVerified] = useState(false);
@@ -104,7 +109,7 @@ export function SiteHeader() {
   const accountMenuId = useId();
 
   const refreshChatUnread = useCallback(async () => {
-    if (!mounted || auth.status !== "ready" || !auth.userId) {
+    if (!mounted || auth.status !== "ready" || !auth.userId || !showMessagesMenu) {
       setChatUnreadTotal(0);
       return;
     }
@@ -116,7 +121,7 @@ export function SiteHeader() {
     } catch {
       setChatUnreadTotal(0);
     }
-  }, [mounted, auth.status, auth.userId]);
+  }, [mounted, auth.status, auth.userId, showMessagesMenu]);
 
   useEffect(() => {
     // Schedule outside effect body (lint rule).
@@ -471,6 +476,7 @@ export function SiteHeader() {
           >
             Избранное
           </Link>
+          {showMessagesMenu ? (
           <Link
             href="/account?tab=messages"
             onClick={(e) => {
@@ -487,6 +493,7 @@ export function SiteHeader() {
           >
             {chatUnreadTotal > 0 ? `Сообщения (${chatUnreadTotal})` : "Сообщения"}
           </Link>
+          ) : null}
           <Link
             href="/account?tab=profile"
             onClick={(e) => {
@@ -566,7 +573,7 @@ export function SiteHeader() {
       href="/login"
       className="block max-w-[min(16rem,calc(100vw-8rem))] text-right text-xs font-semibold leading-tight text-gray-800 break-words [overflow-wrap:anywhere] hover:underline sm:max-w-none sm:text-sm"
     >
-      Войти / Регистрация
+      {modeLoaded && !publicRegistrationEnabled ? "Войти" : "Войти / Регистрация"}
     </Link>
   ) : (
     authHeaderPlaceholder
@@ -575,7 +582,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-50 border-b border-gray-200 bg-white pt-[env(safe-area-inset-top)]">
       <div className="mx-auto w-full min-w-0 max-w-7xl px-3 py-3 sm:px-6">
-        <div className="flex flex-col gap-3 md:hidden">
+        <div className="flex flex-col gap-3 lg:hidden">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <Link href="/" className="inline-flex min-w-0 shrink items-center leading-none">
               <HeaderHaliwaliLogo />
@@ -591,7 +598,7 @@ export function SiteHeader() {
           {hideHeaderSearch ? null : <GlobalHeaderSearch iconLeftClassName="left-3.5" />}
         </div>
 
-        <div className="hidden min-w-0 items-center justify-between gap-4 md:flex lg:gap-6">
+        <div className="hidden min-w-0 items-center justify-between gap-4 lg:flex lg:gap-6">
           <div className="flex shrink-0 items-center gap-3">
             <Link href="/" className="inline-flex shrink-0 items-center leading-none">
               <HeaderHaliwaliLogo />

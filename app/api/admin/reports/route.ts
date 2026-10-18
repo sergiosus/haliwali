@@ -46,7 +46,10 @@ export async function GET() {
 
   const enriched = visibleReports.map((r) => {
     const rep = db.usersById[r.reporterId.trim()];
-    const reporterDisplay = formatAdminReporterLabel(userDisplayInputFromStoredAuth(rep));
+    const reporterDisplay =
+      r.reporterId.trim() === "anonymous"
+        ? "Аноним"
+        : formatAdminReporterLabel(userDisplayInputFromStoredAuth(rep));
 
     const listingId = r.targetType === "listing" ? normalizeListingId(r.targetId) : "";
     const listingPresent = Boolean(listingId && listingTitleById.has(listingId));

@@ -41,6 +41,7 @@ import {
   subscribeClientToolsPrefs,
 } from "../lib/clientToolsPrefs";
 import { SupportCabinetPanel } from "../support/page";
+import { ChatDisabledPanel, useChatAccessAllowed } from "../components/ChatAccessNotice";
 
 /** Центрированная колонка для сетки объявлений (max ~900px, на узких экранах — с боковым отступом). */
 const listingCardsContainerClass =
@@ -141,6 +142,8 @@ function messagesPeerCardLabel(
 
 function statusLabel(status: ListingStatus) {
   if (status === "pending") return "На проверке";
+  if (status === "draft") return "Черновик";
+  if (status === "unpublished") return "Снято с публикации";
   if (status === "rejected") return "Отклонено";
   return "Опубликовано";
 }
@@ -266,6 +269,7 @@ function AccountPageInner() {
   const auth = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { ready: chatReady, allowed: chatAllowed } = useChatAccessAllowed();
   const initialTab = searchParams.get("tab");
   const [workspaceMovedNotice, setWorkspaceMovedNotice] = useState(
     () => initialTab === "workspace",
@@ -340,7 +344,7 @@ function AccountPageInner() {
   }, []);
 
   const refreshChats = useCallback(async () => {
-    if (auth.status !== "ready" || !auth.userId) {
+    if (auth.status !== "ready" || !auth.userId || !chatAllowed) {
       setChatRows([]);
       setChatsUnreadTotal(0);
       return;
@@ -382,7 +386,7 @@ function AccountPageInner() {
     } finally {
       setChatsLoading(false);
     }
-  }, [auth.status, auth.userId]);
+  }, [auth.status, auth.userId, chatAllowed]);
 
   const uid = auth.userId?.trim() ?? "";
 
@@ -421,6 +425,11 @@ function AccountPageInner() {
 
   useEffect(() => {
     const t = searchParams.get("tab");
+    if ((t === "workspace" || t === "messages") && chatReady && !chatAllowed) {
+      setMainTab("ads");
+      router.replace("/account?tab=ads", { scroll: false });
+      return;
+    }
     if (t === "workspace") {
       setMainTab("messages");
       setWorkspaceMovedNotice(true);
@@ -432,7 +441,7 @@ function AccountPageInner() {
     else if (t === "messages") setMainTab("messages");
     else if (t === "settings") setMainTab("settings");
     else if (t === "support") setMainTab("support");
-  }, [searchParams, router]);
+  }, [searchParams, router, chatReady, chatAllowed]);
 
   useEffect(() => {
     if (auth.status !== "ready" || !auth.userId) {
@@ -826,11 +835,13 @@ function AccountPageInner() {
               <div className="flex flex-nowrap gap-2 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap">
               <TabButton label="Мои объявления" active={mainTab === "ads"} onClick={() => setMainTab("ads")} />
               <TabButton label="Избранное" active={mainTab === "favorites"} onClick={() => setMainTab("favorites")} />
+              {chatReady && chatAllowed ? (
               <TabButton
                 label={chatsUnreadTotal > 0 ? `Сообщения (${chatsUnreadTotal})` : "Сообщения"}
                 active={mainTab === "messages"}
                 onClick={() => setMainTab("messages")}
               />
+              ) : null}
               <TabButton label="Профиль" active={mainTab === "profile"} onClick={() => setMainTab("profile")} />
               <TabButton label="Поддержка" active={mainTab === "support"} onClick={() => setMainTab("support")} />
               <TabButton label="Настройки" active={mainTab === "settings"} onClick={() => setMainTab("settings")} />
@@ -1141,6 +1152,9 @@ function AccountPageInner() {
                   ) : null}
                 </div>
               ) : mainTab === "messages" ? (
+                !chatAllowed ? (
+                  <ChatDisabledPanel />
+                ) : (
                 <div className="pwa-messages-focus">
                 {showClientToolsSuggestion ? (
                   <div className="mb-3">
@@ -1215,6 +1229,7 @@ function AccountPageInner() {
                   </div>
                 )}
                 </div>
+                )
               ) : mainTab === "favorites" ? (
                 favoriteListings.length > 0 ? (
                   <div className={listingCardsContainerClass}>
@@ -1223,7 +1238,7 @@ function AccountPageInner() {
                       const ownerId = (l.ownerId ?? "").trim();
                       const viewerId = (auth.userId ?? "").trim();
                       const isOwnListing = Boolean(ownerId && viewerId && ownerId === viewerId);
-                      const canWrite = Boolean(ownerId) && !isOwnListing;
+                      const canWrite = Boolean(ownerId) && !isOwnListing && chatAllowed;
                       const chatHref = canWrite
                         ? appendReturnUrlQuery(
                             `/chat?listingId=${encodeURIComponent(normalizeListingId(l.id))}&peerUserId=${encodeURIComponent(ownerId)}`,

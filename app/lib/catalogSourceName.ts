@@ -1,8 +1,11 @@
-import {
-  CATALOG_MARKETPLACE_SOURCES,
-  type CatalogSourceName,
-  type OfferListingSourceId,
-} from "./catalogSourceOfferTypes";
+/**
+ * URL classification and public source labels.
+ * This module stays free of runtime imports so catalog registry setup
+ * cannot read CATALOG_SOURCE_NAME_LABEL before it is initialized.
+ */
+
+type OfferListingSourceId = "avito" | "auto_ru" | "drom" | "vk" | "youla";
+type CatalogSourceName = OfferListingSourceId | "company_site" | "other";
 
 export function offerListingSourceFromUrl(url: string): OfferListingSourceId | null {
   const lower = url.toLowerCase();
@@ -29,8 +32,6 @@ export function catalogSourceNameFromHostname(hostname: string): CatalogSourceNa
   if (YOULA.test(host)) return "youla";
   return "other";
 }
-
-export { CATALOG_MARKETPLACE_SOURCES };
 
 export function catalogSourceNameFromUrl(rawUrl: string): CatalogSourceName {
   try {

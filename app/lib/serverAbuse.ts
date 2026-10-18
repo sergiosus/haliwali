@@ -95,9 +95,14 @@ export function captchaIsEnabled(): boolean {
 }
 
 export function captchaPasses(token?: string): boolean {
-  // Placeholder toggle; can be replaced by provider verification later.
   if (!captchaIsEnabled()) return true;
-  return (token ?? "").trim() === "pass";
+  const t = (token ?? "").trim();
+  // Never accept the development placeholder token on production-accessible paths.
+  if (process.env.NODE_ENV === "production") {
+    return false;
+  }
+  // Dev-only placeholder until a real CAPTCHA provider is wired.
+  return t === "pass";
 }
 
 export async function checkIdentifierRateLimit(opts: {

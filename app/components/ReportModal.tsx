@@ -20,6 +20,7 @@ export function ReportModal({
   const [comment, setComment] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
 
   if (!open) return null;
 
@@ -41,15 +42,18 @@ export function ReportModal({
           comment: comment.trim(),
         }),
       });
-      const data = (await r.json().catch(() => ({}))) as { error?: string };
+      const data = (await r.json().catch(() => ({}))) as { error?: string; message?: string };
       if (!r.ok) {
-        setError(data.error === "UNAUTHORIZED" ? "Войдите, чтобы пожаловаться" : data.error ?? "Не удалось отправить");
+        setError(
+          data.message ||
+            (data.error === "UNAUTHORIZED" ? "Войдите, чтобы пожаловаться" : "Не удалось отправить"),
+        );
         return;
       }
       setReason("");
       setComment("");
+      setSent(true);
       onDone?.();
-      onClose();
     } finally {
       setPending(false);
     }
@@ -64,7 +68,11 @@ export function ReportModal({
         aria-modal="true"
         aria-label="Пожаловаться"
       >
-        <div className="text-lg font-semibold text-black/90">Пожаловаться</div>
+        <div className="text-lg font-semibold text-black/90">{sent ? "Жалоба отправлена" : "Пожаловаться"}</div>
+        {sent ? (
+          <div className="mt-3 text-sm text-black/70">Мы получили сообщение и рассмотрим его. Объявление останется на сайте.</div>
+        ) : null}
+        {!sent ? <>
         <div className="mt-4 grid gap-2">
           {REPORT_REASON_OPTIONS.map((o) => (
             <label key={o.key} className="flex cursor-pointer items-center gap-2 text-sm text-black/80">
@@ -89,6 +97,7 @@ export function ReportModal({
             placeholder="Кратко опишите ситуацию"
           />
         </label>
+        </> : null}
         {error ? <div className="mt-2 text-sm text-red-600">{error}</div> : null}
         <div className="mt-5 flex justify-end gap-2">
           <button
@@ -96,9 +105,9 @@ export function ReportModal({
             onClick={onClose}
             className="inline-flex h-10 items-center justify-center rounded-xl border border-black/15 bg-white px-4 text-sm font-semibold text-black/80 hover:bg-black/[0.04]"
           >
-            Отмена
+            {sent ? "Закрыть" : "Отмена"}
           </button>
-          <button
+          {sent ? null : <button
             type="button"
             disabled={pending}
             onClick={() => void submit()}
@@ -106,7 +115,7 @@ export function ReportModal({
             style={{ backgroundColor: "#ff7a00" }}
           >
             Отправить
-          </button>
+          </button>}
         </div>
       </div>
     </div>

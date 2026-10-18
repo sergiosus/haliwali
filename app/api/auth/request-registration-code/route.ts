@@ -28,6 +28,10 @@ import {
   logSuspicious,
 } from "../../../lib/serverAbuse";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
+import {
+  isPublicRegistrationEnabled,
+  PLATFORM_REGISTRATION_DISABLED_MESSAGE,
+} from "../../../lib/platformMode";
 
 type ConfirmMethod = "email" | "phone";
 type ReqBody = {
@@ -54,6 +58,13 @@ const RATE_MAX = 8;
 export async function POST(req: Request) {
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
+
+  if (!isPublicRegistrationEnabled()) {
+    return NextResponse.json(
+      { error: "REGISTRATION_DISABLED", message: PLATFORM_REGISTRATION_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
 
   const isDev = process.env.NODE_ENV !== "production";
   const body = (await req.json().catch(() => ({}))) as ReqBody;

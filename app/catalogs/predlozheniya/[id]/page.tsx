@@ -12,6 +12,8 @@ import {
   sourceOfferPublicPath,
 } from "../../../lib/catalogSourceOfferSeo";
 import { breadcrumbListJsonLd, sourceOfferBreadcrumbs, sourceOfferJsonLd } from "../../../lib/seoSchema";
+import { CatalogOfferPublicContacts } from "../../../components/catalog/CatalogOfferPublicContacts";
+import { getManualOfferPublicContacts } from "../../../lib/serverCatalogManualOffer";
 import { getPublishedSourceOfferById } from "../../../lib/serverCatalogSourceOfferStore";
 import { siteUrl } from "../../../lib/siteUrl";
 import { ensureCatalogReady } from "../../../lib/serverCatalogStore";
@@ -87,6 +89,8 @@ export default async function CatalogSourceOfferDetailPage(props: PageProps) {
 
   const offer = await getPublishedSourceOfferById(id);
   if (!offer) notFound();
+  const manualContacts = await getManualOfferPublicContacts(id);
+  const manual = manualContacts.manual || offer.sourceUrl.includes("/manual-offer/");
 
   const city = sourceOfferDisplayCityLabel(offer);
   const titleDisplay = sourceOfferDisplayTitle(offer);
@@ -135,7 +139,7 @@ export default async function CatalogSourceOfferDetailPage(props: PageProps) {
                 decoding="async"
               />
               <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-violet-900 shadow-sm">
-                {catalogSourceNameLabel(offer.sourceName)}
+                {manual ? "Haliwali" : catalogSourceNameLabel(offer.sourceName)}
               </span>
             </div>
           : null}
@@ -151,8 +155,29 @@ export default async function CatalogSourceOfferDetailPage(props: PageProps) {
             {snippet ?
               <p className="mt-4 text-sm leading-relaxed text-black/60">{snippet}</p>
             : null}
+            {offer.companyName ?
+              <p className="mt-3 text-sm text-black/70">Поставщик: {offer.companyName}</p>
+            : null}
+
+            {manualContacts.imageUrls.length > 1 ?
+              <ul className="mt-4 flex flex-wrap gap-2">
+                {manualContacts.imageUrls.slice(1).map((url) => (
+                  <li key={url}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="" className="h-20 w-20 rounded-lg object-cover" />
+                  </li>
+                ))}
+              </ul>
+            : null}
+
+            <CatalogOfferPublicContacts
+              offerId={id}
+              phoneAvailable={manualContacts.phoneAvailable}
+              maxAvailable={manualContacts.maxAvailable}
+            />
 
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+              {manual ? null : (
               <a
                 href={offer.sourceUrl}
                 target="_blank"
@@ -161,6 +186,7 @@ export default async function CatalogSourceOfferDetailPage(props: PageProps) {
               >
                 Открыть на {catalogSourceNameLabel(offer.sourceName)}
               </a>
+              )}
               <Link
                 href="/catalogs/predlozheniya"
                 className="inline-flex h-11 items-center justify-center rounded-full border border-black/10 px-6 text-sm font-medium text-black/70 hover:bg-black/[0.03]"

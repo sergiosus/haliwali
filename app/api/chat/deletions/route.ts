@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
 import { getDeletionsForChat, isChatParticipant } from "../../../lib/serverChatMessageStore";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const userId = await getUserIdFromSessionCookie();
   if (!userId) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 

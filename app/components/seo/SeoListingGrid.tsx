@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { Listing } from "../../lib/listingModel";
 import { SeoListingCard } from "./SeoListingCard";
 
@@ -22,11 +21,6 @@ export function SeoListingGrid({ listings }: { listings: Listing[] }) {
 }
 
 export function SeoListingGridClientHint() {
-  return (
-    <p className="text-xs text-black/40">
-      <Link href="/post" className="underline-offset-2 hover:underline">
-        Разместить объявление
-      </Link>
-    </p>
-  );
+  // Public posting is gated by server flags; keep SEO pages free of a dead CTA.
+  return null;
 }

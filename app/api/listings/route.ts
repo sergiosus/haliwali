@@ -12,6 +12,13 @@ import type { Listing, ListingDealStatus, ListingStatus, ListingType } from "../
 import { authorPublicNameForNewListing } from "../../lib/listingAuthorPublic";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { listBootstrapForClient, insertListing } from "../../lib/serverListingsStore";
+import {
+  isPublicPostingEnabled,
+  PLATFORM_POSTING_DISABLED_MESSAGE,
+} from "../../lib/platformMode";
+import { resolveListingStatusForWrite } from "../../lib/listingPublicationStatus";
+import { resolveListingContactWrite } from "../../lib/listingPublicContact";
+import { getSafePublicName } from "@/lib/utils/getSafePublicName";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +34,16 @@ function asListingType(raw: unknown): ListingType | null {
 function asListingStatus(raw: unknown): ListingStatus | null {
   const s = typeof raw === "string" ? raw.trim() : "";
   if (s === "published") return "approved";
-  if (s === "pending" || s === "auto" || s === "approved" || s === "rejected") return s;
+  if (
+    s === "pending" ||
+    s === "auto" ||
+    s === "approved" ||
+    s === "rejected" ||
+    s === "draft" ||
+    s === "unpublished"
+  ) {
+    return s;
+  }
   return null;
 }
 
@@ -180,14 +196,22 @@ export async function POST(req: Request) {
   if (csrf) return csrf;
 
   const sessionUserId = (await getUserIdFromSessionCookie()) ?? "";
+  const admin = await adminPrivilegesActive();
   const ownerDb = await readUsersDb(USERS_PATH);
   const ownerUser = ownerDb.usersById[sessionUserId.trim()];
 
   if (isDebugAuthServer()) {
-    console.log("[auth-api] listings POST", { hasUser: Boolean(ownerUser) });
+    console.log("[auth-api] listings POST", { hasUser: Boolean(ownerUser), admin });
   }
 
   if (!sessionUserId.trim()) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+
+  if (!isPublicPostingEnabled() && !admin) {
+    return NextResponse.json(
+      { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
 
   if (isListingCreationBlocked(ownerUser)) {
     return NextResponse.json(
@@ -212,9 +236,49 @@ export async function POST(req: Request) {
 
   const listingRaw = parseListingBody(body, sessionUserId.trim());
   if (!listingRaw) return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
+
+  const status = resolveListingStatusForWrite({
+    clientStatus: listingRaw.status,
+    isAdmin: admin,
+    mode: "create",
+  });
+
+  const bodyRec = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const thirdPartyName =
+    admin && typeof bodyRec.authorPublicName === "string" ? bodyRec.authorPublicName.trim() : "";
+  const authorPublicName =
+    thirdPartyName.length >= 2 ?
+      getSafePublicName({
+        userId: sessionUserId.trim(),
+        name: thirdPartyName,
+        displayName: thirdPartyName,
+      })
+    : authorPublicNameForNewListing(ownerUser);
+
+  const contact = resolveListingContactWrite({
+    isAdmin: admin,
+    body: bodyRec,
+    draftPhone: listingRaw.phone ?? "",
+    draftAuthorPublicName: authorPublicName,
+    previous: null,
+  });
+  if (!contact.ok) {
+    return NextResponse.json({ error: contact.error, message: contact.message }, { status: 400 });
+  }
   const listing = {
     ...listingRaw,
-    authorPublicName: authorPublicNameForNewListing(ownerUser),
+    status,
+    phone: contact.phone,
+    authorPublicName: contact.authorPublicName
+      ? getSafePublicName({
+          userId: sessionUserId.trim(),
+          name: contact.authorPublicName,
+          displayName: contact.authorPublicName,
+        })
+      : authorPublicName,
+    contactPhonePublic: contact.contactPhonePublic,
+    contactMaxPublic: contact.contactMaxPublic,
+    contactMaxUrl: contact.contactMaxUrl,
   };
 
   try {

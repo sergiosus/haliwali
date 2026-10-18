@@ -42,7 +42,14 @@ export default function TermsPage() {
               <section>
                 <h2 className="text-[17px] font-semibold text-black md:text-lg">1. Общие положения</h2>
                 <p>Настоящее Пользовательское соглашение регулирует порядок использования сервиса Haliwali.</p>
-                <p>Оператором сервиса Haliwali является ООО «ГРИНЕКС ТРЕЙД» (далее — «Сервис»).</p>
+                <p>
+                  Оператором сервиса Haliwali является ООО «СМАРИН ГРУПП» (далее — «Сервис»). Полные сведения об
+                  операторе приведены на странице{" "}
+                  <Link href="/legal-info" className={linkClass}>
+                    «Юридическая информация»
+                  </Link>
+                  .
+                </p>
                 <p>Используя сайт, пользователь подтверждает согласие с условиями настоящего соглашения.</p>
               </section>
 
@@ -163,11 +170,16 @@ export default function TermsPage() {
 
               <section>
                 <h2 className="text-[17px] font-semibold text-black md:text-lg">11. Контакты</h2>
-                <p>По вопросам работы сервиса пользователь может обратиться:</p>
                 <p>
-                  <a href="mailto:info@grinextrade.ru" className={linkClass}>
-                    info@grinextrade.ru
-                  </a>
+                  По вопросам работы сервиса пользователь может обратиться через{" "}
+                  <Link href="/contact" className={linkClass}>
+                    «Обратная связь»
+                  </Link>
+                  . Сведения об операторе опубликованы на странице{" "}
+                  <Link href="/legal-info" className={linkClass}>
+                    «Юридическая информация»
+                  </Link>
+                  .
                 </p>
               </section>
             </div>

@@ -12,6 +12,8 @@ import { normalizeEmail, normalizePhone, isValidPhone, PHONE_VALIDATION_MESSAGE 
 import {
   SMS_LOGIN_CODE_PHONE_HINT,
 } from "../lib/smsLoginMessages";
+import { usePlatformMode } from "../lib/usePlatformMode";
+import { PLATFORM_REGISTRATION_DISABLED_MESSAGE } from "../lib/platformMode";
 
 function isValidEmail(email: string) {
   return /^[^\s@]+@[^\s@]+.[^\s@]+$/.test(email);
@@ -29,9 +31,11 @@ function LoginPageInner() {
   const auth = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { publicRegistrationEnabled, loaded: modeLoaded } = usePlatformMode();
   const nextParam = searchParams.get("next") || "/account";
   const redirectTo = nextParam.startsWith("/") ? nextParam : "/account";
-  const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
+  const initialTab =
+    searchParams.get("tab") === "register" && publicRegistrationEnabled ? "register" : "login";
   const [tab, setTab] = useState<"login" | "register">(initialTab);
   const [loginSubMode, setLoginSubMode] = useState<"password" | "code">("password");
   const [loginCodeStep, setLoginCodeStep] = useState<"request" | "verify">("request");
@@ -71,9 +75,16 @@ function LoginPageInner() {
   const showRegPwdMismatch = regPassword2.length > 0 && regPassword !== regPassword2;
 
   useEffect(() => {
-    const t = searchParams.get("tab") === "register" ? "register" : "login";
+    if (modeLoaded && !publicRegistrationEnabled && tab === "register") {
+      queueMicrotask(() => setTab("login"));
+    }
+  }, [modeLoaded, publicRegistrationEnabled, tab]);
+
+  useEffect(() => {
+    const t =
+      searchParams.get("tab") === "register" && publicRegistrationEnabled ? "register" : "login";
     queueMicrotask(() => setTab(t));
-  }, [searchParams]);
+  }, [searchParams, publicRegistrationEnabled]);
 
   useEffect(() => {
     if (auth.status !== "ready" || !auth.userId) return;
@@ -176,6 +187,7 @@ function LoginPageInner() {
               </div>
               <div className="min-h-[20px] text-sm text-gray-600 transition-opacity duration-200">{headerSubtitle}</div>
 
+              {publicRegistrationEnabled ? (
               <div className="mt-7">
                 <div className="grid grid-cols-2 rounded-xl border border-black/10 bg-gray-100 p-1 transition-all">
                   <button
@@ -214,6 +226,9 @@ function LoginPageInner() {
                   </button>
                 </div>
               </div>
+              ) : modeLoaded ? (
+                <p className="mt-5 text-sm text-black/55">{PLATFORM_REGISTRATION_DISABLED_MESSAGE}</p>
+              ) : null}
 
               {tab === "login" ? (
                 loginSubMode === "password" ? (
@@ -371,6 +386,7 @@ function LoginPageInner() {
                     </div>
 
                     <div className="mt-3 flex items-center justify-between text-sm">
+                      {publicRegistrationEnabled ? (
                       <button
                         type="button"
                         className="text-black/60 hover:text-black hover:underline"
@@ -383,6 +399,9 @@ function LoginPageInner() {
                       >
                         Нет аккаунта? Зарегистрироваться
                       </button>
+                      ) : (
+                        <span />
+                      )}
                       <button
                         type="button"
                         className="text-black/50 hover:text-black hover:underline"

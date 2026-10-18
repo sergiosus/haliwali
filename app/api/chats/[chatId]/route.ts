@@ -4,6 +4,7 @@ import { getCompanyConversation, isCompanyConversationParticipant } from "../../
 import { getListingConversation, isListingConversationParticipant } from "../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 function storedMsgToApi(m: import("../../../lib/serverListingChatsStore").StoredListingChatMessage) {
@@ -41,6 +42,8 @@ function storedCompanyMsgToApi(m: import("../../../lib/serverCompanyChatsStore")
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const uid = ((await getUserIdFromSessionCookie()) ?? "").trim();
   if (!uid) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });

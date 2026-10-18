@@ -27,6 +27,7 @@ import { getListingById, normalizeListingId } from "../../lib/serverListingsStor
 import { getUserIdFromSessionCookie } from "../../lib/serverSession";
 import { readUsersDb } from "../../lib/serverUsersStore";
 
+import { denyIfPublicChatDisabledForCaller } from "../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 const USERS_PATH = path.join(process.cwd(), ".data", "verified-users.json");
@@ -71,6 +72,8 @@ function storedCompanyMsgToApi(m: import("../../lib/serverCompanyChatsStore").St
 
 /** Список переписок для кабинета / шапки; опционально — сообщения по listingId + peerUserId (тот же формат что GET /api/chats/[chatId]). */
 export async function GET(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   try {
     return await getChats(req);
   } catch (err) {

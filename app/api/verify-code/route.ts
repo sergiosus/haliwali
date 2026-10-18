@@ -14,6 +14,7 @@ import { createUserSession, setUserSessionCookie } from "../../lib/serverSession
 import { readUsersDb } from "../../lib/serverUsersStore";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { toUserPublicDTO } from "../../lib/dto";
+import { isUserLoginDenied } from "../../lib/serverUserSoftDelete";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 const CODES_PATH = path.join(DATA_DIR, "sms-codes.json");
@@ -52,6 +53,19 @@ export async function POST(req: Request) {
   const userId = type === "email" ? (db.emailIndex[normalized] ?? "") : (db.phoneIndex[normalized] ?? "");
   const user = userId ? db.usersById[userId] : null;
   if (!user) return NextResponse.json({ ok: true });
+
+  if (isUserLoginDenied(user)) {
+    await logSuspicious(ABUSE_LOG_PATH, {
+      type: "otp_login_denied",
+      ip,
+      verifyType: type,
+      value: normalized,
+    });
+    return NextResponse.json(
+      { error: "ACCOUNT_UNAVAILABLE", message: "Вход в этот аккаунт недоступен." },
+      { status: 403 },
+    );
+  }
 
   const { token, maxAgeSec } = await createUserSession(user.userId);
   const res = NextResponse.json({ ok: true, user: toUserPublicDTO(user) });

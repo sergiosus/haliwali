@@ -8,6 +8,11 @@ import {
   type ListingUrlImportErrorCode,
 } from "../../../lib/listingUrlImport";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import { adminPrivilegesActive } from "../../../lib/serverAdminSession";
+import {
+  isPublicPostingEnabled,
+  PLATFORM_POSTING_DISABLED_MESSAGE,
+} from "../../../lib/platformMode";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +43,13 @@ export async function POST(req: Request) {
   if (csrf) return csrf;
 
   const sessionUserId = ((await getUserIdFromSessionCookie()) ?? "").trim();
+  const admin = await adminPrivilegesActive();
+  if (sessionUserId && !isPublicPostingEnabled() && !admin) {
+    return NextResponse.json(
+      { error: "POSTING_DISABLED", message: PLATFORM_POSTING_DISABLED_MESSAGE },
+      { status: 403 },
+    );
+  }
   if (!sessionUserId) {
     return NextResponse.json({ ok: false, error: "UNAUTHORIZED", message: "Войдите в аккаунт" }, { status: 401 });
   }

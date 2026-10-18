@@ -22,6 +22,7 @@ import {
 import { captchaIsEnabled, captchaPasses, checkIpRateLimit, extractIp, logSuspicious } from "../../lib/serverAbuse";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { isDebugAuthServer } from "../../lib/debugAuth";
+import { isUserLoginDenied } from "../../lib/serverUserSoftDelete";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 const CODES_PATH = path.join(DATA_DIR, "sms-codes.json");
@@ -158,6 +159,27 @@ export async function POST(req: Request) {
     if (gate === "not_verified") {
       return await finishPhone(
         NextResponse.json({ error: SMS_LOGIN_PHONE_NOT_VERIFIED_MESSAGE }, { status: 400 }),
+      );
+    }
+    const ownerUserId = (owners[normalized] ?? "").trim();
+    const phoneUser = ownerUserId ? usersDb.usersById[ownerUserId] : null;
+    if (phoneUser && isUserLoginDenied(phoneUser)) {
+      return await finishPhone(
+        NextResponse.json(
+          { error: "ACCOUNT_UNAVAILABLE", message: "Вход в этот аккаунт недоступен." },
+          { status: 403 },
+        ),
+      );
+    }
+  } else if (type === "email") {
+    const normalized = normalizeEmail(value);
+    const usersDb = await readUsersDb(USERS_PATH);
+    const emailUserId = (usersDb.emailIndex[normalized] ?? "").trim();
+    const emailUser = emailUserId ? usersDb.usersById[emailUserId] : null;
+    if (emailUser && isUserLoginDenied(emailUser)) {
+      return NextResponse.json(
+        { error: "ACCOUNT_UNAVAILABLE", message: "Вход в этот аккаунт недоступен." },
+        { status: 403 },
       );
     }
   }

@@ -17,6 +17,7 @@ import {
 } from "../../../../lib/serverChatVoiceTranscripts";
 import { transcribeChatVoiceAudio } from "../../../../lib/serverChatVoiceTranscriptionService";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 type VoiceMessage = {
@@ -61,6 +62,8 @@ async function getMessageForTranscription(chatId: string, messageId: string): Pr
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const { chatId: raw } = await ctx.params;
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorize(chatId);
@@ -78,6 +81,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 

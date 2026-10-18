@@ -60,6 +60,7 @@ import {
   isPublicDisplayNameFallback,
 } from "../lib/getPublicUserName";
 import { formatListingCardAuthor, LISTING_AUTHOR_FALLBACK_LABEL } from "../lib/listingCardAuthorDisplay";
+import { ChatDisabledPanel, useChatAccessAllowed } from "../components/ChatAccessNotice";
 
 /** Mobile: fill space between site header/footer; desktop keeps centered shell padding. */
 const chatPageShellOuterClass =
@@ -373,11 +374,26 @@ function mergeChatLists(server: ChatMessage[], local: ChatMessage[]): ChatMessag
 
 function ChatAuthGate() {
   const auth = useAuth();
-  if (auth.status !== "ready") {
+  const { ready: chatReady, allowed: chatAllowed } = useChatAccessAllowed();
+  if (auth.status !== "ready" || !chatReady) {
     return (
       <div className="min-h-full bg-black/[0.03] text-black">
         <div className={chatPageShellOuterClass}>
           <div className={`${chatPageShellInnerClass} text-sm text-black/60`}>Загрузка…</div>
+        </div>
+      </div>
+    );
+  }
+  if (!chatAllowed) {
+    return (
+      <div className="min-h-full bg-black/[0.03] text-black">
+        <div className={chatPageShellOuterClass}>
+          <div className={chatPageShellInnerClass}>
+            <ReturnLink fallback="/" className="text-sm text-black/60 hover:text-black" />
+            <div className="mt-4">
+              <ChatDisabledPanel />
+            </div>
+          </div>
         </div>
       </div>
     );

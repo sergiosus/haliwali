@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useAdminPrivileges } from "../lib/useAdminPrivileges";
+import { usePlatformMode } from "../lib/usePlatformMode";
 
 const POST_OPTIONS = [
   { href: "/post/task", label: "Создать задачу" },
@@ -13,11 +15,16 @@ const triggerClassName =
   "inline-flex w-full max-w-full items-center justify-center rounded-full bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-orange-600 md:w-auto";
 
 export function PostListingMenu() {
+  const { publicPostingEnabled, loaded: modeLoaded } = usePlatformMode();
+  const { privileged, loaded: adminLoaded } = useAdminPrivileges();
   const [open, setOpen] = useState(false);
   const [useHover, setUseHover] = useState(false);
   const hoverCloseTimerRef = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
+
+  const canPost = publicPostingEnabled || privileged;
+  const ready = modeLoaded && adminLoaded;
 
   useEffect(() => {
     const mq = window.matchMedia("(hover: hover) and (pointer: fine)");
@@ -64,6 +71,8 @@ export function PostListingMenu() {
     };
   }, [open, close]);
 
+  if (!ready || !canPost) return null;
+
   return (
     <div
       ref={rootRef}
@@ -90,7 +99,7 @@ export function PostListingMenu() {
         aria-controls={menuId}
         onClick={() => setOpen((v) => !v)}
       >
-        Разместить объявление
+        {privileged && !publicPostingEnabled ? "Разместить (админ)" : "Разместить объявление"}
       </button>
 
       {open ?

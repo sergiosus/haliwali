@@ -27,7 +27,9 @@ function asDealStatus(raw: unknown): ListingDealStatus {
 
 function asListingStatus(raw: unknown): ListingStatus {
   const s = typeof raw === "string" ? raw.trim() : "";
-  if (s === "pending" || s === "rejected" || s === "auto" || s === "approved") return s;
+  if (s === "pending" || s === "rejected" || s === "auto" || s === "approved" || s === "draft" || s === "unpublished") {
+    return s;
+  }
   return "pending";
 }
 
@@ -103,6 +105,12 @@ export function listingFromPersistentRow(row: Record<string, unknown>): Listing 
     longitude: typeof row.longitude === "number" && Number.isFinite(row.longitude) ? row.longitude : undefined,
     addressPublic: Boolean(row.addressPublic ?? row.address_public),
     phone: typeof row.phone === "string" ? row.phone : undefined,
+    contactPhonePublic: row.contactPhonePublic === true || row.contact_phone_public === true,
+    contactMaxPublic: row.contactMaxPublic === true || row.contact_max_public === true,
+    contactMaxUrl:
+      typeof (row.contactMaxUrl ?? row.contact_max_url) === "string"
+        ? String(row.contactMaxUrl ?? row.contact_max_url)
+        : "",
     photos: parsePhotosJson(row.photos),
     createdAt: typeof row.createdAt === "number" ? row.createdAt : typeof row.created_at === "number" ? row.created_at : Date.now(),
     updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : typeof row.updated_at === "number" ? row.updated_at : undefined,
@@ -166,6 +174,9 @@ export function listingToPersistentRow(listing: Listing): Record<string, unknown
     longitude: listing.longitude ?? null,
     address_public: Boolean(listing.addressPublic),
     phone: listing.phone ?? "",
+    contact_phone_public: listing.contactPhonePublic === true,
+    contact_max_public: listing.contactMaxPublic === true,
+    contact_max_url: listing.contactMaxUrl ?? "",
     photos: listing.photos ?? [],
     created_at: listing.createdAt,
     updated_at: listing.updatedAt ?? listing.createdAt,

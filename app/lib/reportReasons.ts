@@ -3,6 +3,7 @@ export const REPORT_REASON_OPTIONS = [
   { key: "prohibited", label: "Запрещённый товар/услуга" },
   { key: "spam", label: "Спам" },
   { key: "insults", label: "Оскорбления" },
+  { key: "false_info", label: "Недостоверная информация" },
   { key: "other", label: "Другое" },
 ] as const;
 

@@ -5,6 +5,8 @@ import { ConsentCheckbox } from "./ConsentCheckbox";
 import { setSession } from "../lib/auth";
 import { getOrCreateOwnerId } from "../lib/listingsStore";
 import { isValidPhone, normalizePhone, PHONE_VALIDATION_MESSAGE } from "../lib/identity";
+import { PLATFORM_REGISTRATION_DISABLED_MESSAGE } from "../lib/platformMode";
+import { usePlatformMode } from "../lib/usePlatformMode";
 
 type Mode = "choice" | "email" | "phone";
 
@@ -27,6 +29,7 @@ export function AuthContinueModal({
   const [formInfo, setFormInfo] = useState<string | null>(null);
   const [modalDevRegCode, setModalDevRegCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const { publicRegistrationEnabled } = usePlatformMode();
 
   const label = useMemo(() => {
     if (mode === "email") return "Email";
@@ -39,7 +42,9 @@ export function AuthContinueModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="w-full max-w-md rounded-3xl border border-black/10 bg-white p-5 shadow-xl sm:p-6">
-        <div className="text-lg font-semibold tracking-tight">Войти или зарегистрироваться</div>
+        <div className="text-lg font-semibold tracking-tight">
+          {publicRegistrationEnabled ? "Войти или зарегистрироваться" : "Войти"}
+        </div>
 
         {mode === "choice" ? (
           <div className="mt-5 grid gap-2">
@@ -124,6 +129,10 @@ export function AuthContinueModal({
                   return;
                 }
 
+                if (!publicRegistrationEnabled) {
+                  setError(PLATFORM_REGISTRATION_DISABLED_MESSAGE);
+                  return;
+                }
                 // Register (email only here to keep UX minimal without OTP UI).
                 if (!viaEmail) {
                   setError("Для регистрации по телефону используйте страницу входа.");

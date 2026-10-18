@@ -75,6 +75,14 @@ export function buildListingUpdateBody(listing: Listing): Record<string, unknown
     base.longitude = listing.longitude;
   }
   if (listing.addressPublic === true) base.addressPublic = true;
+  if (typeof listing.authorPublicName === "string" && listing.authorPublicName.trim()) {
+    base.authorPublicName = listing.authorPublicName.trim();
+  }
+  base.contactPhonePublic = listing.contactPhonePublic === true;
+  base.contactMaxPublic = listing.contactMaxPublic === true;
+  if (typeof listing.contactMaxUrl === "string") {
+    base.contactMaxUrl = listing.contactMaxUrl.trim();
+  }
 
   if (attrs && Object.keys(attrs).length > 0) base.attributes = attrs;
 

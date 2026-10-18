@@ -10,6 +10,7 @@ import { isCompanyConversationParticipant } from "../../../../lib/serverCompanyC
 import { isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 async function authorizeChat(
@@ -37,6 +38,8 @@ function savedPayload(record: NonNullable<Awaited<ReturnType<typeof getLatestCha
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const { chatId: raw } = await ctx.params;
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorizeChat(chatId);
@@ -50,6 +53,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chatId: string
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ chatId: string }> }) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const { chatId: raw } = await ctx.params;
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorizeChat(chatId);

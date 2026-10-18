@@ -3,9 +3,12 @@ import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
 import { applyMessageDeletion } from "../../../lib/serverChatMessageStore";
 
+import { denyIfPublicChatDisabledForCaller } from "../../../lib/platformChatGate";
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
+  const chatDisabled = await denyIfPublicChatDisabledForCaller();
+  if (chatDisabled) return chatDisabled;
   const csrf = denyIfMutationOriginForbidden(req);
   if (csrf) return csrf;
 

@@ -31,6 +31,7 @@ const STATIC_PATHS = [
   "/about",
   "/legal-info",
   "/contact",
+  "/travel",
 ];
 
 function categorySeoUrls(base: string): string[] {

@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-/** Top-level site mode: listings (default) vs B2B catalogs. */
+/** Top-level site mode: listings, B2B catalogs, travel. */
 export function SiteModeNav() {
   const pathname = usePathname();
   const isCatalog = pathname === "/catalogs" || pathname.startsWith("/catalogs/");
+  const isTravel = pathname === "/travel" || pathname.startsWith("/travel/");
 
   const base =
     "inline-flex h-9 items-center justify-center rounded-full border px-3.5 text-xs font-medium transition-colors sm:text-[13px]";
@@ -18,11 +19,14 @@ export function SiteModeNav() {
       className="flex min-w-0 shrink-0 flex-wrap items-center gap-2"
       aria-label="Режим сайта"
     >
-      <Link href="/" className={`${base} ${!isCatalog ? active : idle}`}>
+      <Link href="/" className={`${base} ${!isCatalog && !isTravel ? active : idle}`}>
         Объявления
       </Link>
       <Link href="/catalogs" className={`${base} ${isCatalog ? active : idle}`}>
         Каталог предложений
+      </Link>
+      <Link href="/travel" className={`${base} ${isTravel ? active : idle}`}>
+        Путешествия
       </Link>
     </nav>
   );

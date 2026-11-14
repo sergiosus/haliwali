@@ -6,17 +6,20 @@ const nextConfig: NextConfig = {
 
     // CSP notes:
     // - Self-hosted Jitsi (meet.haliwali.ru) for audio calls: frame-src, script-src, connect-src.
+    // - Yandex Travel affiliate widget: aflt.travel.yandex.ru script + travel.yandex.ru frame/form.
     // - Next.js/Turbopack may require eval in dev; keep it off in production.
     const jitsiOrigin = "https://meet.haliwali.ru";
+    const travelWidgetOrigin = "https://aflt.travel.yandex.ru";
+    const travelSiteOrigin = "https://travel.yandex.ru";
     const csp = [
       "default-src 'self'",
       "base-uri 'self'",
       "object-src 'none'",
-      "form-action 'self'",
+      `form-action 'self' ${travelSiteOrigin} ${travelWidgetOrigin}`,
       "img-src 'self' data: blob: https://*.maps.yandex.net https://*.yandex.ru https://yastatic.net",
       "style-src 'self' 'unsafe-inline' https://yastatic.net",
-      `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://api-maps.yandex.ru https://yastatic.net ${jitsiOrigin} https://mc.yandex.ru`,
-      `script-src-elem 'self' 'unsafe-inline' https://api-maps.yandex.ru https://yastatic.net ${jitsiOrigin} https://mc.yandex.ru`,
+      `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://api-maps.yandex.ru https://yastatic.net ${jitsiOrigin} https://mc.yandex.ru ${travelWidgetOrigin}`,
+      `script-src-elem 'self' 'unsafe-inline' https://api-maps.yandex.ru https://yastatic.net ${jitsiOrigin} https://mc.yandex.ru ${travelWidgetOrigin}`,
       [
         "connect-src 'self'",
         jitsiOrigin,
@@ -25,8 +28,10 @@ const nextConfig: NextConfig = {
         "https://*.maps.yandex.net",
         "https://*.yandex.ru",
         "https://mc.yandex.ru",
+        travelWidgetOrigin,
+        travelSiteOrigin,
       ].join(" "),
-      `frame-src ${jitsiOrigin}`,
+      `frame-src ${jitsiOrigin} ${travelWidgetOrigin} ${travelSiteOrigin}`,
       "media-src 'self' blob:",
     ].join("; ");
 

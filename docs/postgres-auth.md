@@ -48,9 +48,9 @@ There is no automatic importer in-repo. Export `verified-users.json` and insert 
 
 ## OTP / rate limits
 
-- Login and registration OTP **rate limits** still use JSON files under `.data/` (IP/account windows).
-- **DEV_SHOW_OTP_CODES** only applies when `NODE_ENV !== "production"` (see `app/lib/devRegistrationOtp.ts`).
+- OTP codes, SMS rate limits, and abuse rate limits are stored in PostgreSQL when `DATABASE_URL` is set (`sms_codes`, `sms_rate_limits`, `abuse_rate_limits`, `abuse_events` — see `db/migrations/20260506_sms_abuse_limits.sql` and `20260516_abuse_rate_limits_repair.sql`). JSON files under `.data/` are the development fallback only.
+- **DEV_SHOW_OTP_CODES** only applies when `NODE_ENV !== "production"`.
 
 ## Remaining JSON stores
 
-SMS codes, registration **per-identifier** rate file, ads, trust stats, etc. remain file-based until separately migrated (see `docs/database-migration-plan.md`).
+With `DATABASE_URL` set in production, remaining file-backed state is limited to `.data/` runtime fallbacks (admin override file, abuse logs) and on-disk uploads (`public/uploads/`, `uploads_private/`). See `DEPLOY_VPS.md` §5 for the backup list. `docs/database-migration-plan.md` is historical — most stores it lists have since been migrated.

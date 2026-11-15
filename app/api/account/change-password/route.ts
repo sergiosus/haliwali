@@ -6,7 +6,12 @@ import { finalizePendingDeletionIfDue } from "../../../lib/serverAccountDeletion
 import { fetchStoredUserById, updateUserPasswordHashPersist } from "../../../lib/serverUsersStore";
 import { isDebugAuthServer } from "../../../lib/debugAuth";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
-import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import {
+  createUserSession,
+  destroyAllSessionsForUser,
+  getUserIdFromSessionCookie,
+  setUserSessionCookie,
+} from "../../../lib/serverSession";
 
 export const runtime = "nodejs";
 
@@ -97,7 +102,13 @@ export async function POST(req: Request) {
     const nextHash = await bcrypt.hash(newPassword, 10);
     await updateUserPasswordHashPersist(USERS_PATH, sessionUserId, nextHash);
 
-    return NextResponse.json({ ok: true, message: MSG.success });
+    // Revoke every existing session (other devices / possible attacker), then
+    // issue a fresh session so the current device stays logged in.
+    await destroyAllSessionsForUser(sessionUserId);
+    const { token, maxAgeSec } = await createUserSession(sessionUserId);
+    const res = NextResponse.json({ ok: true, message: MSG.success });
+    await setUserSessionCookie(res, token, maxAgeSec);
+    return res;
   } catch {
     return NextResponse.json({ ok: false, message: MSG.genericError }, { status: 500 });
   }

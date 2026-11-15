@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertProductionDatabaseUrl, usesPostgres } from "./pgPool";
 import { pgSessionDelete, pgSessionDeleteAllForUser, pgSessionGetUserId, pgSessionInsert } from "./serverSessionsPg";
+import { userLoginAllowed } from "./serverAdminIdentity";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
 
 type SessionRecord = {
@@ -125,20 +126,31 @@ export async function getUserIdFromSessionCookie(): Promise<string | null> {
   const token = jar.get(USER_SESSION_COOKIE)?.value ?? "";
   if (!token) return null;
 
+  let userId: string | null = null;
+
   if (usesPostgres()) {
-    return pgSessionGetUserId(token);
+    userId = await pgSessionGetUserId(token);
+  } else {
+    const now = Date.now();
+    const db = await readJsonSessions();
+    const rec = db[token];
+    if (!rec) return null;
+    if (rec.expiresAt <= now) {
+      delete db[token];
+      await writeJsonSessions(db);
+      return null;
+    }
+    userId = rec.userId;
   }
 
-  const now = Date.now();
-  const db = await readJsonSessions();
-  const rec = db[token];
-  if (!rec) return null;
-  if (rec.expiresAt <= now) {
-    delete db[token];
-    await writeJsonSessions(db);
-    return null;
-  }
-  return rec.userId;
+  const id = (userId ?? "").trim();
+  if (!id) return null;
+
+  // Admin-only mode: sessions of non-admin accounts resolve as logged-out even
+  // if the session was created before the restriction was enabled.
+  if (!(await userLoginAllowed(id))) return null;
+
+  return id;
 }
 
 export async function setUserSessionCookie(res: NextResponse, token: string, maxAgeSec: number) {

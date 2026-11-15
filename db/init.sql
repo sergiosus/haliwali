@@ -9,8 +9,11 @@
 -- - app/lib/serverListingsPg.ts
 -- - app/lib/serverCallsStore.ts (audio_calls)
 --
--- Note: chats, reports/complaints, support tickets, admin sessions, rate limits, etc.
--- are still file-backed under `.data/` and are NOT included here.
+-- Note: most former file-backed stores (chats, reports, support, admin sessions,
+-- rate limits, calls bookkeeping) now have PostgreSQL tables via db/migrations/*.
+-- This file remains the baseline for objects that predate the migration chain;
+-- db/migrations/00000000_schema_baseline.sql carries the same objects for
+-- databases built purely from migrations.
 
 BEGIN;
 

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { getPool, usesPostgres } from "./pgPool";
 import { normalizeEmail } from "./identity";
 import { readUsersDb, updateUserPasswordHashPersist } from "./serverUsersStore";
+import { destroyAllSessionsForUser } from "./serverSession";
 import { sendMail } from "./serverMail";
 import { siteUrl } from "./siteUrl";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
@@ -21,6 +22,17 @@ export type PasswordResetTokenRow = {
 };
 
 type JsonDb = { tokens: PasswordResetTokenRow[] };
+
+/** Serializes JSON-mode token consumption so concurrent requests cannot both succeed. */
+let jsonConsumeQueue: Promise<unknown> = Promise.resolve();
+function withJsonConsumeLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = jsonConsumeQueue.then(fn, fn);
+  jsonConsumeQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 function sha256Hex(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -148,40 +160,64 @@ export async function consumePasswordResetToken(args: {
   let userId = "";
 
   if (usesPostgres()) {
-    const { rows } = await getPool().query<{ user_id: string; expires_at: string }>(
-      `SELECT user_id, expires_at
-       FROM password_reset_tokens
-       WHERE token_hash = $1
-       LIMIT 1`,
-      [tokenHash],
-    );
-    const r = rows[0];
-    if (!r) return { ok: false, error: "BAD_TOKEN" };
-    const expiresAt = Number(r.expires_at);
-    if (!Number.isFinite(expiresAt) || now > expiresAt) {
-      await getPool().query(`DELETE FROM password_reset_tokens WHERE token_hash = $1`, [tokenHash]);
-      return { ok: false, error: "EXPIRED" };
+    // Atomic consume: lock the token row, update the password, and delete the
+    // token in one transaction so concurrent requests cannot both succeed.
+    const client = await getPool().connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query<{ user_id: string; expires_at: string }>(
+        `SELECT user_id, expires_at
+         FROM password_reset_tokens
+         WHERE token_hash = $1
+         FOR UPDATE`,
+        [tokenHash],
+      );
+      const r = rows[0];
+      if (!r) {
+        await client.query("ROLLBACK");
+        return { ok: false, error: "BAD_TOKEN" };
+      }
+      const expiresAt = Number(r.expires_at);
+      if (!Number.isFinite(expiresAt) || now > expiresAt) {
+        await client.query(`DELETE FROM password_reset_tokens WHERE token_hash = $1`, [tokenHash]);
+        await client.query("COMMIT");
+        return { ok: false, error: "EXPIRED" };
+      }
+      userId = (r.user_id ?? "").trim();
+      if (!userId) {
+        await client.query("ROLLBACK");
+        return { ok: false, error: "NOT_FOUND" };
+      }
+      await client.query(`UPDATE users SET password_hash = $2 WHERE user_id = $1`, [userId, newHash]);
+      await client.query(`DELETE FROM password_reset_tokens WHERE token_hash = $1`, [tokenHash]);
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
     }
-    userId = (r.user_id ?? "").trim();
-    if (!userId) return { ok: false, error: "NOT_FOUND" };
-    await updateUserPasswordHashPersist(USERS_PATH, userId, newHash);
-    await getPool().query(`DELETE FROM password_reset_tokens WHERE token_hash = $1`, [tokenHash]);
+    // Password changed: revoke every existing session for this user.
+    await destroyAllSessionsForUser(userId);
     return { ok: true };
   }
 
-  const j = await jsonReadTokens();
-  const row = (j.tokens ?? []).find((t) => (t.tokenHash ?? "") === tokenHash) ?? null;
-  if (!row) return { ok: false, error: "BAD_TOKEN" };
-  if (!Number.isFinite(row.expiresAt) || now > row.expiresAt) {
+  return withJsonConsumeLock(async () => {
+    const j = await jsonReadTokens();
+    const row = (j.tokens ?? []).find((t) => (t.tokenHash ?? "") === tokenHash) ?? null;
+    if (!row) return { ok: false, error: "BAD_TOKEN" };
+    if (!Number.isFinite(row.expiresAt) || now > row.expiresAt) {
+      j.tokens = (j.tokens ?? []).filter((t) => t.tokenHash !== tokenHash);
+      await jsonWriteTokens(j);
+      return { ok: false, error: "EXPIRED" };
+    }
+    userId = (row.userId ?? "").trim();
+    if (!userId) return { ok: false, error: "NOT_FOUND" };
+    await updateUserPasswordHashPersist(USERS_PATH, userId, newHash);
     j.tokens = (j.tokens ?? []).filter((t) => t.tokenHash !== tokenHash);
     await jsonWriteTokens(j);
-    return { ok: false, error: "EXPIRED" };
-  }
-  userId = (row.userId ?? "").trim();
-  if (!userId) return { ok: false, error: "NOT_FOUND" };
-  await updateUserPasswordHashPersist(USERS_PATH, userId, newHash);
-  j.tokens = (j.tokens ?? []).filter((t) => t.tokenHash !== tokenHash);
-  await jsonWriteTokens(j);
-  return { ok: true };
+    await destroyAllSessionsForUser(userId);
+    return { ok: true };
+  });
 }
 

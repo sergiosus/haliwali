@@ -31,10 +31,22 @@ export function isPublicChatEnabled(): boolean {
   return parseEnvBool(process.env.PUBLIC_CHAT_ENABLED, false);
 }
 
+/**
+ * Non-admin users may authenticate (password login, OTP login, session use).
+ * When false, only administrator accounts may hold usable sessions; existing
+ * non-admin sessions resolve as logged-out. Admins are identified by
+ * `users.is_admin`, `users.role = 'admin'`, or `HALIWALI_ADMIN_USER_IDS`
+ * (see `serverAdminIdentity.ts`). Default false: admin-only mode.
+ */
+export function isPublicLoginEnabled(): boolean {
+  return parseEnvBool(process.env.PUBLIC_LOGIN_ENABLED, false);
+}
+
 export type PlatformModeSnapshot = {
   publicRegistrationEnabled: boolean;
   publicPostingEnabled: boolean;
   publicChatEnabled: boolean;
+  publicLoginEnabled: boolean;
 };
 
 export function getPlatformModeSnapshot(): PlatformModeSnapshot {
@@ -42,6 +54,7 @@ export function getPlatformModeSnapshot(): PlatformModeSnapshot {
     publicRegistrationEnabled: isPublicRegistrationEnabled(),
     publicPostingEnabled: isPublicPostingEnabled(),
     publicChatEnabled: isPublicChatEnabled(),
+    publicLoginEnabled: isPublicLoginEnabled(),
   };
 }
 
@@ -53,3 +66,6 @@ export const PLATFORM_POSTING_DISABLED_MESSAGE =
 
 export const PLATFORM_CHAT_DISABLED_MESSAGE =
   "Сообщения временно отключены. Свяжитесь с автором через контакты в объявлении.";
+
+export const PLATFORM_LOGIN_ADMIN_ONLY_MESSAGE =
+  "Вход доступен только администраторам.";

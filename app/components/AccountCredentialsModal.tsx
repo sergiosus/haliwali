@@ -65,7 +65,7 @@ export function AccountCredentialsModal({
       });
       const data = (await response.json().catch(() => ({}))) as { error?: string; user?: { userId: string } };
       if (!response.ok) {
-        if (data.error === "NOT_FOUND") setError("Аккаунт не найден. Зарегистрируйтесь.");
+        if (data.error === "RATE_LIMIT") setError("Слишком много попыток. Попробуйте позже.");
         else setError("Неверный email/телефон или пароль.");
         return;
       }

@@ -7,6 +7,7 @@ const DEFAULT_RESTRICTED: PlatformModeSnapshot = {
   publicRegistrationEnabled: false,
   publicPostingEnabled: false,
   publicChatEnabled: false,
+  publicLoginEnabled: false,
 };
 
 /** Client mirror of server flags (enforcement remains on the API). */
@@ -25,6 +26,7 @@ export function usePlatformMode(): PlatformModeSnapshot & { loaded: boolean } {
           publicRegistrationEnabled: Boolean(d.publicRegistrationEnabled),
           publicPostingEnabled: Boolean(d.publicPostingEnabled),
           publicChatEnabled: Boolean(d.publicChatEnabled),
+          publicLoginEnabled: Boolean(d.publicLoginEnabled),
         });
       } catch {
         /* keep restricted defaults */

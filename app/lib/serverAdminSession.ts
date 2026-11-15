@@ -5,9 +5,16 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDebugAuthServer } from "./debugAuth";
 import { getPool, usesPostgres } from "./pgPool";
-import { pgFetchUserAdminPrivileges, type PgUserAdminRow } from "./serverUsersPg";
 import { getUserIdFromSessionCookie } from "./serverSession";
+import {
+  computeUserIsAdmin,
+  parseHalwaliAdminUserAllowlist,
+  userSessionGrantsAdminPrivileges,
+} from "./serverAdminIdentity";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
+
+// Re-exported for existing importers; canonical definition lives in serverAdminIdentity.
+export { computeUserIsAdmin };
 
 type AdminSession = { createdAt: number; expiresAt: number };
 type AdminDb = Record<string, AdminSession>;
@@ -270,57 +277,6 @@ export async function isAdminAuthed(): Promise<boolean> {
   }
   devAdminLog("[admin-auth] check", { hasAdminCookie, isAdmin: true });
   return true;
-}
-
-function parseHalwaliAdminUserAllowlist(): { active: boolean; ids: Set<string> } {
-  const raw = (process.env.HALIWALI_ADMIN_USER_IDS ?? "").trim();
-  if (!raw) return { active: false, ids: new Set<string>() };
-  const ids = new Set(
-    raw
-      .split(/[\s,]+/)
-      .map((x) => x.trim())
-      .filter(Boolean),
-  );
-  return { active: true, ids };
-}
-
-/** Unified admin marker: PostgreSQL `is_admin` OR legacy `role = 'admin'` (allowlist is handled separately). */
-export function computeUserIsAdmin(user: Partial<PgUserAdminRow> | null | undefined): boolean {
-  const isAdmin = user?.is_admin === true;
-  const role = typeof user?.role === "string" ? user.role.trim() : "";
-  return isAdmin || role === "admin";
-}
-
-async function userSessionGrantsAdminPrivileges(uid: string): Promise<boolean> {
-  const trimmed = (uid ?? "").trim();
-  if (!trimmed) return false;
-
-  const { active, ids } = parseHalwaliAdminUserAllowlist();
-  const allowlistConfigured = active && ids.size > 0;
-  if (allowlistConfigured && ids.has(trimmed)) {
-    if (isDebugAuthServer()) {
-      devAdminLog("ADMIN CHECK", { privileged: true, via: "HALIWALI_ADMIN_USER_IDS" });
-    }
-    return true;
-  }
-
-  if (!usesPostgres()) {
-    if (isDebugAuthServer()) {
-      devAdminLog("ADMIN CHECK", { privileged: false, via: "non-postgres-no-db-flags" });
-    }
-    return false;
-  }
-
-  const row = await pgFetchUserAdminPrivileges(trimmed);
-  const isAdmin = computeUserIsAdmin(row);
-  if (isDebugAuthServer()) {
-    if (row) {
-      devAdminLog("ADMIN CHECK", { privileged: isAdmin, via: "postgres", hasDbRow: true });
-    } else {
-      devAdminLog("ADMIN CHECK", { privileged: false, via: "postgres", note: "no_pg_row" });
-    }
-  }
-  return isAdmin;
 }
 
 function isProductionEnv(): boolean {

@@ -13,7 +13,10 @@ import {
   SMS_LOGIN_CODE_PHONE_HINT,
 } from "../lib/smsLoginMessages";
 import { usePlatformMode } from "../lib/usePlatformMode";
-import { PLATFORM_REGISTRATION_DISABLED_MESSAGE } from "../lib/platformMode";
+import {
+  PLATFORM_LOGIN_ADMIN_ONLY_MESSAGE,
+  PLATFORM_REGISTRATION_DISABLED_MESSAGE,
+} from "../lib/platformMode";
 
 function isValidEmail(email: string) {
   return /^[^\s@]+@[^\s@]+.[^\s@]+$/.test(email);
@@ -31,7 +34,7 @@ function LoginPageInner() {
   const auth = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { publicRegistrationEnabled, loaded: modeLoaded } = usePlatformMode();
+  const { publicRegistrationEnabled, publicLoginEnabled, loaded: modeLoaded } = usePlatformMode();
   const nextParam = searchParams.get("next") || "/account";
   const redirectTo = nextParam.startsWith("/") ? nextParam : "/account";
   const initialTab =
@@ -227,7 +230,10 @@ function LoginPageInner() {
                 </div>
               </div>
               ) : modeLoaded ? (
-                <p className="mt-5 text-sm text-black/55">{PLATFORM_REGISTRATION_DISABLED_MESSAGE}</p>
+                <div className="mt-5 grid gap-1 text-sm text-black/55">
+                  {!publicLoginEnabled ? <p>{PLATFORM_LOGIN_ADMIN_ONLY_MESSAGE}</p> : null}
+                  {!publicRegistrationEnabled ? <p>{PLATFORM_REGISTRATION_DISABLED_MESSAGE}</p> : null}
+                </div>
               ) : null}
 
               {tab === "login" ? (
@@ -260,7 +266,7 @@ function LoginPageInner() {
                         });
                         const data = (await response.json().catch(() => ({}))) as { error?: string; user?: { userId: string } };
                         if (!response.ok) {
-                          if (data.error === "NOT_FOUND") setLoginError("Аккаунт не найден. Зарегистрируйтесь.");
+                          if (data.error === "RATE_LIMIT") setLoginError("Слишком много попыток. Попробуйте позже.");
                           else setLoginError("Неверный email/телефон или пароль.");
                           return;
                         }

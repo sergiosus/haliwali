@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 export function SiteModeNav() {
   const pathname = usePathname();
   const isCatalog = pathname === "/catalogs" || pathname.startsWith("/catalogs/");
+  const isMarket = pathname === "/market" || pathname.startsWith("/market/");
   const isTravel = pathname === "/travel" || pathname.startsWith("/travel/");
 
   const base =
@@ -19,14 +20,20 @@ export function SiteModeNav() {
       className="flex min-w-0 shrink-0 flex-wrap items-center gap-2"
       aria-label="Режим сайта"
     >
-      <Link href="/" className={`${base} ${!isCatalog && !isTravel ? active : idle}`}>
+      <Link href="/" className={`${base} ${!isCatalog && !isMarket && !isTravel ? active : idle}`}>
         Объявления
+      </Link>
+      <Link href="/map" className={`${base} ${pathname === "/map" ? active : idle}`}>
+        Карта
       </Link>
       <Link href="/catalogs" className={`${base} ${isCatalog ? active : idle}`}>
         Каталог предложений
       </Link>
+      <Link href="/market" className={`${base} ${isMarket ? active : idle}`}>
+        Яндекс Маркет
+      </Link>
       <Link href="/travel" className={`${base} ${isTravel ? active : idle}`}>
-        Путешествия
+        Яндекс Путешествия
       </Link>
     </nav>
   );

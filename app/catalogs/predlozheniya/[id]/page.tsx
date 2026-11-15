@@ -16,6 +16,7 @@ import { CatalogOfferPublicContacts } from "../../../components/catalog/CatalogO
 import { getManualOfferPublicContacts } from "../../../lib/serverCatalogManualOffer";
 import { getPublishedSourceOfferById } from "../../../lib/serverCatalogSourceOfferStore";
 import { siteUrl } from "../../../lib/siteUrl";
+import { serializeJsonLdForScript } from "../../../lib/jsonLd";
 import { ensureCatalogReady } from "../../../lib/serverCatalogStore";
 
 export const dynamic = "force-dynamic";
@@ -107,7 +108,7 @@ export default async function CatalogSourceOfferDetailPage(props: PageProps) {
     <div className="min-h-[calc(100vh-4rem)] bg-gradient-to-b from-[#fff8f3] via-white to-white">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLdForScript(jsonLd) }}
       />
       <div className="mx-auto max-w-3xl px-3 py-6 sm:px-6 sm:py-8">
         <nav className="mb-4 text-sm text-black/50" aria-label="Хлебные крошки">

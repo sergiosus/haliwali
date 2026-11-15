@@ -3,6 +3,7 @@ import { truncateMetaDescription, listingPath } from "../../lib/seo";
 import { getListingById, isPublicModerationStatus, listingForPublicViewer } from "../../lib/serverListingsStore";
 import { isListingPubliclyListed } from "../../lib/listingModel";
 import { siteUrl } from "../../lib/siteUrl";
+import { serializeJsonLdForScript } from "../../lib/jsonLd";
 
 function safeListingDescription(raw: string): string {
   return truncateMetaDescription(String(raw ?? "").replace(/\s+/g, " ").trim(), 120, 160);
@@ -96,7 +97,7 @@ export default async function ListingLayout(props: {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLdForScript(jsonLd) }}
       />
       {props.children}
     </>

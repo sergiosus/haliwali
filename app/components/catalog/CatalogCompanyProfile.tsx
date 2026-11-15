@@ -17,6 +17,7 @@ import { catalogExternalHref, catalogPublicSourceHref } from "../../lib/catalogE
 import { catalogYandexMapsHref, hasCatalogCoordinates } from "../../lib/catalogMapLinks";
 import { CatalogLegalDisclaimer } from "./CatalogLegalDisclaimer";
 import { usePlatformMode } from "../../lib/usePlatformMode";
+import { serializeJsonLdForScript } from "../../lib/jsonLd";
 
 const YandexMapPicker = dynamic(
   () => import("../maps/YandexMapPicker").then((m) => m.YandexMapPicker),
@@ -138,7 +139,7 @@ export function CatalogCompanyProfileView({
     <div className="space-y-6">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLdForScript(orgJsonLd) }}
       />
 
       <Link

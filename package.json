@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:security": "node scripts/test-jsonld-escape.mjs && node scripts/test-auth-security.mjs",
+    "test:migrations": "node scripts/test-migrations.mjs && node scripts/test-migrate-runner.mjs",
     "build:settlements-ru": "node scripts/build-settlements-ru-json.mjs",
     "import:locations": "node scripts/import-locations-to-db.mjs"
   },

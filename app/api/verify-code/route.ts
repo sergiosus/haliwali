@@ -11,6 +11,7 @@ import { normalizeEmail, normalizePhone } from "../../lib/identity";
 import { verifyVerificationCode } from "../../lib/serverSms";
 import { extractIp, logSuspicious } from "../../lib/serverAbuse";
 import { createUserSession, setUserSessionCookie } from "../../lib/serverSession";
+import { userLoginAllowed } from "../../lib/serverAdminIdentity";
 import { readUsersDb } from "../../lib/serverUsersStore";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { toUserPublicDTO } from "../../lib/dto";
@@ -55,6 +56,20 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ ok: true });
 
   if (isUserLoginDenied(user)) {
+    await logSuspicious(ABUSE_LOG_PATH, {
+      type: "otp_login_denied",
+      ip,
+      verifyType: type,
+      value: normalized,
+    });
+    return NextResponse.json(
+      { error: "ACCOUNT_UNAVAILABLE", message: "Вход в этот аккаунт недоступен." },
+      { status: 403 },
+    );
+  }
+
+  // Admin-only mode: OTP login is restricted to administrator accounts.
+  if (!(await userLoginAllowed(user.userId))) {
     await logSuspicious(ABUSE_LOG_PATH, {
       type: "otp_login_denied",
       ip,

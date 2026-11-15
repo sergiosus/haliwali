@@ -5,7 +5,6 @@ import { ConsentCheckbox } from "./ConsentCheckbox";
 import { setSession } from "../lib/auth";
 import { getOrCreateOwnerId } from "../lib/listingsStore";
 import { isValidPhone, normalizePhone, PHONE_VALIDATION_MESSAGE } from "../lib/identity";
-import { PLATFORM_REGISTRATION_DISABLED_MESSAGE } from "../lib/platformMode";
 import { usePlatformMode } from "../lib/usePlatformMode";
 
 type Mode = "choice" | "email" | "phone";
@@ -124,13 +123,18 @@ export function AuthContinueModal({
                   onSuccess();
                   return;
                 }
-                if (loginData.error !== "NOT_FOUND") {
-                  setError("Неверный email или пароль.");
+                // Login failures are intentionally generic (no account enumeration),
+                // so a failed login may mean "account does not exist". Attempt
+                // registration: the server rejects already-registered identifiers
+                // with 409, which maps back to a credential error below.
+                if (loginData.error === "RATE_LIMIT") {
+                  setError("Слишком много попыток. Попробуйте позже.");
                   return;
                 }
-
                 if (!publicRegistrationEnabled) {
-                  setError(PLATFORM_REGISTRATION_DISABLED_MESSAGE);
+                  // Registration is closed; the server login failure is already
+                  // generic, so mirror the standard credential error here.
+                  setError("Неверный email/телефон или пароль.");
                   return;
                 }
                 // Register (email only here to keep UX minimal without OTP UI).
@@ -145,7 +149,7 @@ export function AuthContinueModal({
                 });
                 const reqData = (await req.json().catch(() => ({}))) as { error?: string; devCode?: string };
                 if (!req.ok) {
-                  setError(reqData.error ?? "Не удалось отправить код");
+                  setError(req.status === 409 ? "Неверный email или пароль." : (reqData.error ?? "Не удалось отправить код"));
                   return;
                 }
                 const dc = typeof reqData.devCode === "string" && /^\d{6}$/.test(reqData.devCode) ? reqData.devCode : null;

@@ -22,6 +22,7 @@ import {
 import { otpHash, verifyPhoneCode } from "../../../lib/serverSms";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { createUserSession, setUserSessionCookie } from "../../../lib/serverSession";
+import { isPublicLoginEnabled } from "../../../lib/platformMode";
 import { toUserPublicDTO } from "../../../lib/dto";
 import {
   isPublicRegistrationEnabled,
@@ -105,6 +106,15 @@ export async function POST(req: Request) {
 
   if (await userEmailOrPhoneTaken(USERS_PATH, current.email, current.phone)) {
     return NextResponse.json({ error: "Этот email или номер уже используется" }, { status: 409 });
+  }
+
+  // Admin-only mode: newly registered accounts are never admins, so do not
+  // create an account that cannot authenticate.
+  if (!isPublicLoginEnabled()) {
+    return NextResponse.json(
+      { error: "LOGIN_RESTRICTED", message: "Вход доступен только администраторам." },
+      { status: 403 },
+    );
   }
 
   const user: StoredUser = {

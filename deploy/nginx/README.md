@@ -24,15 +24,13 @@ not yet applied to production.
   `app/lib/serverUploadGuard.ts`). Listing photos: 5 MB + overhead.
   `client_max_body_size 13m` covers both with headroom; the nginx
   default of 1m currently breaks chat uploads >1 MB.
-- **Permissions-Policy**: `microphone`/`camera` delegate explicitly to
-  `https://meet.haliwali.ru` — without this the cross-origin Jitsi
-  iframe loses A/V. `WebRtcCallModal` also sets the iframe `allow`
-  attribute; both are required.
-- **X-Frame-Options SAMEORIGIN** on the app vhost: the app is not
-  framed by third parties; the Jitsi iframe lives on the meet domain
-  and is governed by the meet vhost's `frame-ancestors` instead.
-- No CSP added at nginx level — the app serves user content; CSP
-  belongs in Next.js headers after dedicated testing.
+- **Security headers are app-owned**: `next.config.ts` already sends CSP,
+  `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` (with explicit
+  `meet.haliwali.ru` mic/camera delegation), `Referrer-Policy`,
+  `X-Content-Type-Options`. The vhost deliberately does NOT `add_header`
+  these — duplicate `Permissions-Policy` headers intersect and the
+  stricter nginx value would break Jitsi A/V. `server_tokens off` in
+  nginx.conf hides the version.
 
 ## Install (non-destructive order)
 

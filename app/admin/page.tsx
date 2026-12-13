@@ -32,6 +32,7 @@ export default async function AdminPage({
             <AdminClient
               initialSection={
                 sp.section === "catalog" ? "catalog"
+                : sp.section === "admitad" ? "admitad"
                 : undefined
               }
               initialCatalogTab={

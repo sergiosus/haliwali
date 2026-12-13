@@ -12,7 +12,12 @@ export type AdminAuditAction =
   | "user_blocked"
   | "user_unblocked"
   | "user_anonymized"
-  | "listings_all_deleted";
+  | "listings_all_deleted"
+  | "admitad_connected"
+  | "admitad_disconnected"
+  | "admitad_website_selected"
+  | "admitad_campaigns_synced"
+  | "admitad_campaign_selection_changed";
 
 export async function appendAdminAuditLog(args: {
   adminUserId: string;

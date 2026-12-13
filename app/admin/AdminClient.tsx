@@ -19,6 +19,7 @@ import {
   type CompanySubTab,
   type OfferSubTab,
 } from "./AdminCatalogPanel";
+import AdminAdmitadPanel from "./AdminAdmitadPanel";
 
 const statusLabel: Record<ListingStatus, string> = {
   pending: "На проверке",
@@ -176,7 +177,7 @@ function ListingCard({
   );
 }
 
-type AdminTab = "ads" | "support" | "users" | "catalog";
+type AdminTab = "ads" | "support" | "users" | "catalog" | "admitad";
 type ListingModerationTab = "all" | "draft" | "pending" | "published" | "unpublished" | "rejected" | "reports";
 
 const supportCategoryRu: Record<string, string> = {
@@ -346,6 +347,7 @@ function Tabs({
     { key: "support", label: "Обращения", counter: counts.support },
     { key: "users", label: "Пользователи", counter: counts.users },
     { key: "catalog", label: "Каталог предложений" },
+    { key: "admitad", label: "Admitad" },
   ];
 
   return (
@@ -1344,6 +1346,8 @@ export default function AdminClient({
             </div>
           ) : null}
         </div>
+      ) : tab === "admitad" ? (
+        <AdminAdmitadPanel />
       ) : tab === "catalog" ? (
         <AdminCatalogPanel
           initialTab={catalogNav.main}

@@ -9,6 +9,7 @@ import {
 import { isCompanyConversationParticipant } from "../../../../lib/serverCompanyChatsStore";
 import { isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../lib/serverUserModerationBlock";
 
 import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
@@ -59,6 +60,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorizeChat(chatId);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const modForbidden = await moderationBlockedForbidden(auth.userId);
+  if (modForbidden) return modForbidden;
 
   let body: { save?: boolean; summaryText?: string; structured?: unknown } = {};
   try {

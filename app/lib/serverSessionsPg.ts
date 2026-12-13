@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { getPool } from "./pgPool";
 
 export async function pgSessionInsert(
@@ -18,10 +19,10 @@ export async function pgSessionDelete(token: string): Promise<void> {
   await getPool().query(`DELETE FROM auth_sessions WHERE token = $1`, [t]);
 }
 
-export async function pgSessionDeleteAllForUser(userId: string): Promise<void> {
+export async function pgSessionDeleteAllForUser(userId: string, client?: PoolClient): Promise<void> {
   const id = (userId ?? "").trim();
   if (!id) return;
-  await getPool().query(`DELETE FROM auth_sessions WHERE user_id = $1`, [id]);
+  await (client ?? getPool()).query(`DELETE FROM auth_sessions WHERE user_id = $1`, [id]);
 }
 
 export async function pgSessionGetUserId(token: string): Promise<string | null> {

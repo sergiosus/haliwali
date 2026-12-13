@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { getPool } from "./pgPool";
 import type { Listing, ListingStatus } from "./listingModel";
 import {
@@ -10,6 +11,21 @@ import {
 import { listingFromPersistentRow, listingToPersistentRow } from "./serverListingsMap";
 import { removeReportsTargetingListingIds } from "./serverTrustStore";
 
+/** Public moderation statuses — must match `isPublicStatus` / `PUBLIC_STATUS_SQL`. */
+const PUBLIC_STATUS_LIST_SQL = `('auto','approved','published')`;
+
+/**
+ * Hide listings whose owner account is soft-deleted / pending deletion / purged.
+ * Rows without a matching `users` row are unaffected (NOT EXISTS stays true).
+ */
+const OWNER_NOT_REMOVED_SQL = `AND NOT EXISTS (
+  SELECT 1 FROM users u
+  WHERE u.user_id = listings.owner_id
+    AND (u.deleted_at IS NOT NULL
+         OR u.purged_at IS NOT NULL
+         OR COALESCE(u.deletion_status, '') = 'deleted')
+)`;
+
 export async function pgListBootstrap(userId: string | null, isAdmin: boolean): Promise<Listing[]> {
   const pool = getPool();
   if (isAdmin) {
@@ -21,12 +37,13 @@ export async function pgListBootstrap(userId: string | null, isAdmin: boolean): 
   if (userId?.trim()) {
     const { rows } = await pool.query(
       `SELECT * FROM listings
-       WHERE owner_id = $1
+       WHERE (owner_id = $1
           OR (
-            status IN ('auto','approved')
+            status IN ${PUBLIC_STATUS_LIST_SQL}
             AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
             AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
-          )
+          ))
+         ${OWNER_NOT_REMOVED_SQL}
        ORDER BY created_at DESC`,
       [userId.trim()],
     );
@@ -36,9 +53,10 @@ export async function pgListBootstrap(userId: string | null, isAdmin: boolean): 
   }
   const { rows } = await pool.query(
     `SELECT * FROM listings
-     WHERE status IN ('auto','approved')
+     WHERE status IN ${PUBLIC_STATUS_LIST_SQL}
        AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
        AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
+       ${OWNER_NOT_REMOVED_SQL}
      ORDER BY created_at DESC`,
   );
   return rows
@@ -258,19 +276,19 @@ export async function pgDeleteListing(id: string): Promise<boolean> {
   return (rowCount ?? 0) > 0;
 }
 
-export async function pgListListingIdsByOwner(ownerId: string): Promise<string[]> {
+export async function pgListListingIdsByOwner(ownerId: string, client?: PoolClient): Promise<string[]> {
   const oid = ownerId.trim();
   if (!oid) return [];
-  const { rows } = await getPool().query(`SELECT id FROM listings WHERE owner_id = $1`, [oid]);
+  const { rows } = await (client ?? getPool()).query(`SELECT id FROM listings WHERE owner_id = $1`, [oid]);
   return (rows as { id: string }[])
     .map((r) => String(r.id ?? "").trim())
     .filter(Boolean);
 }
 
-export async function pgDeleteListingsByOwner(ownerId: string): Promise<number> {
+export async function pgDeleteListingsByOwner(ownerId: string, client?: PoolClient): Promise<number> {
   const oid = ownerId.trim();
   if (!oid) return 0;
-  const { rowCount } = await getPool().query(`DELETE FROM listings WHERE owner_id = $1`, [oid]);
+  const { rowCount } = await (client ?? getPool()).query(`DELETE FROM listings WHERE owner_id = $1`, [oid]);
   return rowCount ?? 0;
 }
 
@@ -281,10 +299,11 @@ export async function pgDeleteAllListings(): Promise<void> {
 export async function pgCategoryCounts(): Promise<Record<string, number>> {
   const { rows } = await getPool().query(
     `SELECT category_slug, COUNT(*)::int AS c FROM listings
-     WHERE status IN ('auto','approved')
+     WHERE status IN ${PUBLIC_STATUS_LIST_SQL}
        AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
        AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
        AND TRIM(category_slug) <> ''
+       ${OWNER_NOT_REMOVED_SQL}
      GROUP BY category_slug`,
   );
   const out: Record<string, number> = {};
@@ -302,13 +321,36 @@ export async function pgCountSellerActiveListings(ownerId: string): Promise<numb
   const { rows } = await getPool().query(
     `SELECT COUNT(*)::int AS c FROM listings
      WHERE owner_id = $1
-       AND status IN ('auto','approved')
+       AND status IN ${PUBLIC_STATUS_LIST_SQL}
        AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
-       AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'`,
+       AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
+       ${OWNER_NOT_REMOVED_SQL}`,
     [oid],
   );
   const n = (rows[0] as { c?: number } | undefined)?.c;
   return typeof n === "number" ? n : 0;
+}
+
+export async function pgCountSellerActiveListingsBatch(ownerIds: readonly string[]): Promise<Record<string, number>> {
+  const ids = [...new Set(ownerIds.map((x) => (x ?? "").trim()).filter(Boolean))];
+  const out: Record<string, number> = {};
+  for (const id of ids) out[id] = 0;
+  if (ids.length === 0) return out;
+  const { rows } = await getPool().query<{ owner_id: string; c: number }>(
+    `SELECT owner_id, COUNT(*)::int AS c FROM listings
+     WHERE owner_id = ANY($1::text[])
+       AND status IN ${PUBLIC_STATUS_LIST_SQL}
+       AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
+       AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
+       ${OWNER_NOT_REMOVED_SQL}
+     GROUP BY owner_id`,
+    [ids],
+  );
+  for (const row of rows) {
+    const oid = String(row.owner_id ?? "").trim();
+    if (oid) out[oid] = row.c ?? 0;
+  }
+  return out;
 }
 
 export async function pgCountListingsByOwner(ownerId: string): Promise<number> {
@@ -325,9 +367,10 @@ export async function pgListPublicListingsByOwner(ownerId: string): Promise<List
   const { rows } = await getPool().query(
     `SELECT * FROM listings
      WHERE owner_id = $1
-       AND status IN ('auto','approved')
+       AND status IN ${PUBLIC_STATUS_LIST_SQL}
        AND COALESCE(NULLIF(TRIM(deal_status), ''), 'active') = 'active'
        AND COALESCE(NULLIF(TRIM(listing_lifecycle), ''), 'live') = 'live'
+       ${OWNER_NOT_REMOVED_SQL}
      ORDER BY updated_at DESC`,
     [oid],
   );

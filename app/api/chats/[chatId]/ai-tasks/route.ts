@@ -4,6 +4,7 @@ import { getCompanyConversation, isCompanyConversationParticipant } from "../../
 import { denyIfMutationOriginForbidden } from "../../../../lib/serverCsrf";
 import { getListingConversation, isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../lib/serverUserModerationBlock";
 import { adminPrivilegesActive } from "../../../../lib/serverAdminSession";
 import { extractChatAiTasks, type ChatTaskExtractionMessage } from "../../../../lib/serverChatAiTasks";
 import { listChatAiTasks, normalizeAiTaskDraft, saveChatAiTasks } from "../../../../lib/serverChatAiTasksStore";
@@ -84,6 +85,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorize(chatId);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const modForbidden = await moderationBlockedForbidden(auth.userId);
+  if (modForbidden) return modForbidden;
 
   let body: { save?: boolean; tasks?: unknown } = {};
   try {

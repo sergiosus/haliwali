@@ -19,7 +19,7 @@ import {
   registrationFindActive,
   registrationMarkConsumed,
 } from "../../../lib/serverRegistrationStore";
-import { otpHash, verifyPhoneCode } from "../../../lib/serverSms";
+import { otpHashMatches, verifyPhoneCode } from "../../../lib/serverSms";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { createUserSession, setUserSessionCookie } from "../../../lib/serverSession";
 import { isPublicLoginEnabled } from "../../../lib/platformMode";
@@ -84,13 +84,14 @@ export async function POST(req: Request) {
     const pendingPhoneOtpDev =
       process.env.NODE_ENV !== "production" && typeof current.codeHash === "string" && current.codeHash.length > 0;
     if (pendingPhoneOtpDev) {
-      if (otpHash(code) !== current.codeHash) {
+      if (!otpHashMatches(current.codeHash, `registration:${confirmMethod}`, identifier, code)) {
         await registrationBumpAttempts(current.id);
         return NextResponse.json({ error: "Неверный код" }, { status: 400 });
       }
     } else {
       const checked = await verifyPhoneCode({
         phoneRaw: phone,
+        purpose: "registration",
         codeRaw: code,
         codesPath: SMS_CODES_PATH,
         verifiedPath: VERIFIED_PHONE_PATH,
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: checked.error }, { status: checked.status });
       }
     }
-  } else if (otpHash(code) !== current.codeHash) {
+  } else if (!otpHashMatches(current.codeHash, `registration:${confirmMethod}`, identifier, code)) {
     await registrationBumpAttempts(current.id);
     return NextResponse.json({ error: "Неверный код" }, { status: 400 });
   }

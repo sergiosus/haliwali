@@ -253,8 +253,48 @@ export function WebRtcCallModal({
           return;
         }
 
+        // Private-room JWT: the server authorizes the call participant
+        // and returns a short-lived token bound to this room. When the
+        // deployment has not enabled Jitsi JWT auth yet, the endpoint
+        // reports enabled:false and we join anonymously (staged rollout).
+        let jwt: string | undefined;
+        let effectiveRoomName = roomName;
+        const cid = callId.trim();
+        if (cid) {
+          jitsiDiag("token_request", { callId: cid });
+          const tres = await fetch("/api/calls/jitsi-token", {
+            method: "POST",
+            credentials: "include",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ callId: cid }),
+          });
+          const tj = (await tres.json().catch(() => ({}))) as {
+            ok?: boolean;
+            enabled?: boolean;
+            token?: string;
+            room?: string;
+            error?: string;
+          };
+          if (cancelled) return;
+          if (tj.enabled === true) {
+            if (!tres.ok || !tj.token || !tj.room) {
+              jitsiDiag("token_failed", { status: tres.status, error: tj.error });
+              fail("Не удалось получить доступ к звонку. Попробуйте ещё раз.");
+              return;
+            }
+            jwt = tj.token;
+            effectiveRoomName = tj.room;
+            jitsiDiag("token_ok", { room: effectiveRoomName });
+          } else if (!tres.ok) {
+            jitsiDiag("token_failed", { status: tres.status, error: tj.error });
+            fail("Не удалось получить доступ к звонку. Попробуйте ещё раз.");
+            return;
+          }
+        }
+
         const api = new ApiCtor(JITSI_DOMAIN, {
-          roomName,
+          roomName: effectiveRoomName,
           parentNode,
           width: "100%",
           height: "100%",
@@ -262,6 +302,7 @@ export function WebRtcCallModal({
           configOverwrite: JITSI_CONFIG,
           interfaceConfigOverwrite: JITSI_INTERFACE,
           userInfo: { displayName: display },
+          ...(jwt ? { jwt } : {}),
         });
 
         if (cancelled) {
@@ -296,7 +337,7 @@ export function WebRtcCallModal({
       apiRef.current = null;
       if (containerRef.current) containerRef.current.innerHTML = "";
     };
-  }, [open, roomName, display, wireApi, fail]);
+  }, [open, roomName, display, callId, wireApi, fail]);
 
   useEffect(() => {
     if (!open || status !== "connecting") return;
@@ -308,7 +349,6 @@ export function WebRtcCallModal({
 
   if (!open) return null;
 
-  void callId;
   void role;
   void peerUserId;
 

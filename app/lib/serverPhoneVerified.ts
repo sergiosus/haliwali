@@ -70,3 +70,37 @@ export async function isUserPhoneVerified(userId: string): Promise<boolean> {
   const m = await readOwnersJson();
   return Object.values(m).some((v) => v === id);
 }
+
+/** Batch variant of `isUserPhoneVerified` — one query/file read for many ids. */
+export async function phoneVerifiedUserIdSet(userIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(userIds.map((x) => (x ?? "").trim()).filter(Boolean))];
+  const out = new Set<string>();
+  if (ids.length === 0) return out;
+  if (usesPostgres()) {
+    if (process.env.NODE_ENV !== "production") {
+      await migrateLegacyPhoneOwnersJsonToPgIfNeeded();
+    }
+    try {
+      const { rows } = await getPool().query<{ user_id: string }>(
+        `SELECT user_id FROM phone_owners WHERE user_id = ANY($1::text[])`,
+        [ids],
+      );
+      for (const r of rows) {
+        const id = String(r.user_id ?? "").trim();
+        if (id) out.add(id);
+      }
+    } catch (e) {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[phone-owners] batch phone_owners lookup failed", e);
+      }
+    }
+    return out;
+  }
+  const m = await readOwnersJson();
+  const wanted = new Set(ids);
+  for (const v of Object.values(m)) {
+    const id = String(v ?? "").trim();
+    if (id && wanted.has(id)) out.add(id);
+  }
+  return out;
+}

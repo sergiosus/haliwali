@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { denyIfMutationOriginForbidden } from "../../../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../../lib/serverUserModerationBlock";
 import { requestCatalogCompanyClaim } from "../../../../../lib/serverCatalogStore";
 
 export const runtime = "nodejs";
@@ -32,6 +33,8 @@ export async function POST(
   if (!userId) {
     return NextResponse.json({ ok: false, error: "UNAUTHORIZED" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(userId);
+  if (modForbidden) return modForbidden;
 
   const { slug } = await ctx.params;
   let body: Record<string, unknown> = {};

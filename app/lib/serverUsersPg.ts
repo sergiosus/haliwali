@@ -1,5 +1,6 @@
 import type { StoredUser } from "./serverUsersStore";
 import { normalizeEmail, normalizePhone } from "./identity";
+import type { PoolClient } from "pg";
 import { getPool } from "./pgPool";
 
 type UsersDbShape = {
@@ -217,10 +218,10 @@ export async function pgClearDeletionSchedule(userId: string): Promise<void> {
   );
 }
 
-export async function pgAnonymizeUser(userId: string, newPasswordHash: string, erasedAt: number): Promise<void> {
+export async function pgAnonymizeUser(userId: string, newPasswordHash: string, erasedAt: number, client?: PoolClient): Promise<void> {
   const id = (userId ?? "").trim();
   if (!id) return;
-  await getPool().query(
+  await (client ?? getPool()).query(
     `UPDATE users SET
        email = '', phone = '',
        password_hash = $2,
@@ -281,6 +282,28 @@ export async function pgCountActivePrivilegedAdmins(): Promise<number> {
        AND purged_at IS NULL
        AND COALESCE(deletion_status, '') <> 'deleted'
        AND (COALESCE(is_admin, FALSE) OR COALESCE(TRIM(role), '') = 'admin')`,
+  );
+  const n = Number(rows[0]?.c ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Count active (non-deleted) users among the given ids that do NOT already
+ * carry DB admin flags — used to fold `HALIWALI_ADMIN_USER_IDS` allowlist
+ * members into the privileged-admin count without double-counting.
+ */
+export async function pgCountActiveNonFlaggedUsersByIds(ids: readonly string[]): Promise<number> {
+  const clean = [...new Set(ids.map((x) => (x ?? "").trim()).filter(Boolean))];
+  if (clean.length === 0) return 0;
+  const { rows } = await getPool().query<{ c: string }>(
+    `SELECT COUNT(*)::text AS c
+     FROM users
+     WHERE user_id = ANY($1::text[])
+       AND deleted_at IS NULL
+       AND purged_at IS NULL
+       AND COALESCE(deletion_status, '') <> 'deleted'
+       AND NOT (COALESCE(is_admin, FALSE) OR COALESCE(TRIM(role), '') = 'admin')`,
+    [clean],
   );
   const n = Number(rows[0]?.c ?? 0);
   return Number.isFinite(n) ? n : 0;

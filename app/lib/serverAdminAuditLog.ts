@@ -5,7 +5,14 @@ import { assertFileStoreNotUsedInProduction } from "./productionGuards";
 
 const AUDIT_JSONL_PATH = path.join(process.cwd(), ".data", "admin-audit-log.jsonl");
 
-export type AdminAuditAction = "user_soft_deleted" | "user_restored" | "user_purged";
+export type AdminAuditAction =
+  | "user_soft_deleted"
+  | "user_restored"
+  | "user_purged"
+  | "user_blocked"
+  | "user_unblocked"
+  | "user_anonymized"
+  | "listings_all_deleted";
 
 export async function appendAdminAuditLog(args: {
   adminUserId: string;

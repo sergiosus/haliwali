@@ -7,6 +7,7 @@ import {
 import type { ClientChatSyncMessage } from "../../../../lib/serverListingChatsStore";
 import { denyIfMutationOriginForbidden } from "../../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../lib/serverUserModerationBlock";
 
 import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
@@ -21,6 +22,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
   if (!uid) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(uid);
+  if (modForbidden) return modForbidden;
 
   const { chatId: raw } = await ctx.params;
   const chatId = decodeURIComponent((raw ?? "").trim());

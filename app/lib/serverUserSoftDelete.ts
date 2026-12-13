@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import bcrypt from "bcryptjs";
 import { getPool, usesPostgres } from "./pgPool";
 import { appendAdminAuditLog } from "./serverAdminAuditLog";
@@ -11,11 +12,13 @@ import {
   writeUsersDb,
 } from "./serverUsersStore";
 import {
+  pgCountActiveNonFlaggedUsersByIds,
   pgCountActivePrivilegedAdmins,
   pgPurgeSoftDeletedUser,
   pgRestoreSoftDeletedUser,
   pgSoftDeleteUser,
 } from "./serverUsersPg";
+import { parseHalwaliAdminUserAllowlist } from "./serverAdminIdentity";
 
 export const USER_SOFT_DELETE_RETENTION_MS = 10 * 24 * 60 * 60 * 1000;
 export const PURGED_PUBLIC_LABEL = "Пользователь удалён";
@@ -64,9 +67,44 @@ async function mutateJsonUser(usersJsonPath: string, userId: string, updater: (u
   await writeUsersDb(usersJsonPath, db);
 }
 
-export async function countActivePrivilegedAdmins(): Promise<number> {
-  if (usesPostgres()) return pgCountActivePrivilegedAdmins();
+/**
+ * Count of active privileged admins. Includes `HALIWALI_ADMIN_USER_IDS`
+ * allowlist members that exist as non-deleted users (and are not already
+ * counted via DB `is_admin`/`role` flags), so the last-admin guard reflects
+ * the real set of administrators.
+ */
+export async function countActivePrivilegedAdmins(usersPath?: string): Promise<number> {
+  const { ids: allowlistIds } = parseHalwaliAdminUserAllowlist();
+  const allowlist = [...allowlistIds];
+  if (usesPostgres()) {
+    const dbFlagged = await pgCountActivePrivilegedAdmins();
+    const allowlistExtra = allowlist.length ? await pgCountActiveNonFlaggedUsersByIds(allowlist) : 0;
+    return dbFlagged + allowlistExtra;
+  }
+  if (usersPath && allowlist.length) {
+    const db = await readUsersDb(usersPath);
+    let n = 0;
+    for (const id of allowlist) {
+      const u = db.usersById[id];
+      if (u && !isUserSoftDeleted(u) && !isUserPurgedOrRemoved(u)) n += 1;
+    }
+    return n;
+  }
   return 0;
+}
+
+/**
+ * Last-admin guard shared by soft-delete / anonymize / purge paths:
+ * returns true when `userId` carries admin privileges and is the only
+ * remaining active privileged admin.
+ */
+export async function isLastActivePrivilegedAdmin(userId: string, usersPath?: string): Promise<boolean> {
+  const id = (userId ?? "").trim();
+  if (!id) return false;
+  const { userSessionGrantsAdminPrivileges } = await import("./serverAdminIdentity");
+  if (!(await userSessionGrantsAdminPrivileges(id))) return false;
+  const active = await countActivePrivilegedAdmins(usersPath);
+  return active <= 1;
 }
 
 export async function softDeleteUserByAdmin(args: {
@@ -92,7 +130,7 @@ export async function softDeleteUserByAdmin(args: {
     );
     const isAdmin = row.rows[0]?.is_admin === true || row.rows[0]?.role === "admin";
     if (isAdmin) {
-      const activeAdmins = await pgCountActivePrivilegedAdmins();
+      const activeAdmins = await countActivePrivilegedAdmins(args.usersPath);
       if (activeAdmins <= 1) return "last_admin";
     }
     await pgSoftDeleteUser({
@@ -210,4 +248,22 @@ export async function listSoftDeletedUsersDueForPurge(): Promise<string[]> {
        AND purge_after <= NOW()`,
   );
   return rows.map((r) => r.user_id).filter(Boolean);
+}
+
+const DEFAULT_USERS_JSON_PATH = path.join(process.cwd(), ".data", "verified-users.json");
+
+/**
+ * True when the user is soft-deleted, pending deletion completion, or purged —
+ * i.e. their public content should be hidden. Used to keep listings of removed
+ * owners out of public feeds without deleting the rows.
+ */
+export async function isUserRemovedFromPlatform(
+  userId: string,
+  usersPath: string = DEFAULT_USERS_JSON_PATH,
+): Promise<boolean> {
+  const id = (userId ?? "").trim();
+  if (!id) return false;
+  const user = await fetchStoredUserById(usersPath, id);
+  if (!user) return false;
+  return isUserPubliclyRemoved(user);
 }

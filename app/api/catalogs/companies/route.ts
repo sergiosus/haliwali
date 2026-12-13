@@ -4,6 +4,7 @@ import { saveExtractedDrafts } from "../../../lib/serverCatalogImportPipeline";
 import { CATALOG_CATEGORY_SEED } from "../../../lib/catalogTypes";
 import { normalizeWebsite } from "../../../lib/catalogExtractShared";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../lib/serverUserModerationBlock";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 
 export const runtime = "nodejs";
@@ -63,6 +64,8 @@ export async function POST(req: Request) {
   if (!ownerUserId) {
     return NextResponse.json({ ok: false, error: "UNAUTHORIZED" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(ownerUserId);
+  if (modForbidden) return modForbidden;
 
   let body: Record<string, unknown>;
   try {

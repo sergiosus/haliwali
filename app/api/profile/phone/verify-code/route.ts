@@ -58,6 +58,7 @@ export async function POST(req: Request) {
   const result = await verifyVerificationCode({
     valueRaw: phone,
     type: "phone",
+    purpose: "profile-phone",
     codeRaw: body.code ?? "",
     codesPath: CODES_PATH,
     verifiedPath: VERIFIED_PATH,

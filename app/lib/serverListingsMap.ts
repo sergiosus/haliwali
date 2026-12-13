@@ -27,6 +27,8 @@ function asDealStatus(raw: unknown): ListingDealStatus {
 
 function asListingStatus(raw: unknown): ListingStatus {
   const s = typeof raw === "string" ? raw.trim() : "";
+  // Legacy rows may carry 'published'; canonical public status is 'approved'.
+  if (s === "published") return "approved";
   if (s === "pending" || s === "rejected" || s === "auto" || s === "approved" || s === "draft" || s === "unpublished") {
     return s;
   }

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { normalizeListingId } from "./listingId";
+import type { PoolClient } from "pg";
 import { getPool, usesPostgres } from "./pgPool";
 import { sanitizePgText, sanitizePgTextOrNull } from "./pgTextSanitize";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
@@ -145,6 +146,16 @@ export async function incrementListingView(listingId: string): Promise<number> {
          VALUES ($1, NULL, $2)`,
         [boundListingId, fingerprint],
       );
+      try {
+        await getPool().query(
+          `INSERT INTO listing_view_counts (listing_id, views_count)
+           VALUES ($1, 1)
+           ON CONFLICT (listing_id) DO UPDATE SET views_count = listing_view_counts.views_count + 1`,
+          [boundListingId],
+        );
+      } catch {
+        // Counter table arrives with the P2 migration; reads fall back to COUNT(*).
+      }
       const { rows } = await getPool().query<{ views_count: string }>(
         `SELECT COUNT(*)::text AS views_count
          FROM listing_view_events
@@ -341,7 +352,26 @@ export async function setReportResolution(reportId: string, resolution: "reviewe
     return (res.rowCount ?? 0) > 0;
   }
   assertFileStoreNotUsedInProduction("serverTrustStore.setReportResolution.fileFallback", { path: REPORTS_PATH });
-  return false;
+  try {
+    const raw = await readFile(REPORTS_PATH, "utf8");
+    const lines = raw.split("\n").filter(Boolean);
+    let found = false;
+    const next = lines.map((line) => {
+      try {
+        const row = JSON.parse(line) as ReportRecord;
+        if ((row.id ?? "").trim() !== id) return line;
+        found = true;
+        return JSON.stringify({ ...row, resolution });
+      } catch {
+        return line;
+      }
+    });
+    if (!found) return false;
+    await writeFile(REPORTS_PATH, `${next.join("\n")}\n`, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Permanently remove one report line from jsonl (admin). */
@@ -378,9 +408,18 @@ export async function deleteReportByIdPermanently(reportId: string): Promise<boo
 }
 
 /** Remove all non-dismissed listing reports whose target listing id is in `listingIds`. */
-export async function removeReportsTargetingListingIds(listingIds: readonly string[]): Promise<number> {
+export async function removeReportsTargetingListingIds(listingIds: readonly string[], client?: PoolClient): Promise<number> {
   const idSet = new Set(listingIds.map((x) => normalizeListingId(String(x ?? ""))).filter(Boolean));
   if (idSet.size === 0) return 0;
+  if (client) {
+    const ids = [...idSet];
+    const res = await client.query(
+      `DELETE FROM reports
+       WHERE target_type = 'listing' AND dismissed = FALSE AND target_id = ANY($1::text[])`,
+      [ids],
+    );
+    return Number(res.rowCount ?? 0);
+  }
   if (usesPostgres()) {
     const ids = [...idSet];
     const res = await getPool().query(

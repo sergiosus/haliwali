@@ -5,10 +5,39 @@ import { assertFileStoreNotUsedInProduction } from "./productionGuards";
 
 type AttemptsMap = Record<string, number[]>;
 
+/**
+ * Whether client-supplied forwarding headers may be trusted.
+ * - `TRUST_FORWARDED_HEADERS=true|1|yes|on` → trust (set only when the reverse
+ *   proxy is verified to overwrite/append forwarding headers — see DEPLOY_VPS.md).
+ * - `false|0|no|off` → never trust.
+ * - Unset → trust in non-production only; production defaults to distrust so a
+ *   missing env var cannot silently re-enable spoofable IP rate limits.
+ */
+function forwardingHeadersTrusted(): boolean {
+  const v = (process.env.TRUST_FORWARDED_HEADERS ?? "").trim().toLowerCase();
+  if (v === "true" || v === "1" || v === "yes" || v === "on") return true;
+  if (v === "false" || v === "0" || v === "no" || v === "off") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
+/**
+ * Client IP for rate limiting / abuse logs.
+ * When trusted, uses the LAST `X-Forwarded-For` entry — the address appended by
+ * the outermost trusted proxy ($proxy_add_x_forwarded_for appends the real TCP
+ * peer last, so client-injected leftmost entries cannot spoof it). `X-Real-IP`
+ * is only a fallback. When untrusted, returns "unknown" so spoofed headers
+ * cannot bypass IP-based controls (all callers then share one bucket).
+ */
 export function extractIp(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (!forwardingHeadersTrusted()) return "unknown";
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last) return last;
+  }
   const real = req.headers.get("x-real-ip")?.trim();
-  return fwd || real || "unknown";
+  return real || "unknown";
 }
 
 export async function checkIpRateLimit(opts: {

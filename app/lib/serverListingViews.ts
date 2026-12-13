@@ -20,6 +20,22 @@ export function isListingViewEventsMissingError(e: unknown): boolean {
   return msg.includes("listing_view_events") && msg.includes("does not exist");
 }
 
+function isListingViewCountsMissingError(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const code = (e as { code?: string }).code;
+  if (code === "42P01") return true;
+  const msg = String((e as { message?: string }).message ?? "");
+  return msg.includes("listing_view_counts") && msg.includes("does not exist");
+}
+
+function isListingViewLocationColumnsMissingError(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const code = (e as { code?: string }).code;
+  if (code === "42703") return true;
+  const msg = String((e as { message?: string }).message ?? "");
+  return msg.includes("viewer_city") || msg.includes("viewer_region") || msg.includes("viewer_country");
+}
+
 export function warnListingViewsTableMissing(context: string): void {
   if (process.env.NODE_ENV !== "development") return;
   console.warn(
@@ -123,14 +139,28 @@ async function readAggregateCount(listingId: string, client?: PoolClient): Promi
   const runner = client ?? getPool();
   const boundListingId = bindListingViewSqlText("listing_id", listingId);
   return withListingViewEventsPg("readAggregateCount", () => 0, async () => {
-    const { rows } = await runner.query<{ views_count: string }>(
-      `SELECT COUNT(*)::text AS views_count
-       FROM listing_view_events
-       WHERE listing_id = $1`,
-      [boundListingId],
-    );
-    const n = Number(rows[0]?.views_count);
-    return Number.isFinite(n) ? n : 0;
+    try {
+      const { rows } = await runner.query<{ views_count: string }>(
+        `SELECT views_count::text AS views_count
+         FROM listing_view_counts
+         WHERE listing_id = $1`,
+        [boundListingId],
+      );
+      const n = Number(rows[0]?.views_count);
+      if (Number.isFinite(n)) return n;
+      return 0;
+    } catch (e) {
+      if (!isListingViewCountsMissingError(e)) throw e;
+      // Counter table not migrated yet — fall back to the events scan.
+      const { rows } = await runner.query<{ views_count: string }>(
+        `SELECT COUNT(*)::text AS views_count
+         FROM listing_view_events
+         WHERE listing_id = $1`,
+        [boundListingId],
+      );
+      const n = Number(rows[0]?.views_count);
+      return Number.isFinite(n) ? n : 0;
+    }
   });
 }
 
@@ -146,21 +176,39 @@ export async function countListingViewsByIds(ids: string[]): Promise<Record<stri
   }
   const boundIds = sanitizePgTextArray(clean, "listing_id");
   return withListingViewEventsPg("countListingViewsByIds", () => zeroViewCountsForIds(clean), async () => {
-    const { rows } = await getPool().query<{ listing_id: string; views_count: string }>(
-      `SELECT listing_id, COUNT(*)::text AS views_count
-       FROM listing_view_events
-       WHERE listing_id = ANY($1::text[])
-       GROUP BY listing_id`,
-      [boundIds],
-    );
-    const out: Record<string, number> = {};
-    for (const id of clean) out[id] = 0;
-    for (const row of rows) {
-      const id = String(row.listing_id ?? "").trim();
-      if (!id) continue;
-      out[id] = Number(row.views_count) || 0;
+    try {
+      const { rows } = await getPool().query<{ listing_id: string; views_count: string }>(
+        `SELECT listing_id, views_count::text AS views_count
+         FROM listing_view_counts
+         WHERE listing_id = ANY($1::text[])`,
+        [boundIds],
+      );
+      const out: Record<string, number> = {};
+      for (const id of clean) out[id] = 0;
+      for (const row of rows) {
+        const id = String(row.listing_id ?? "").trim();
+        if (!id) continue;
+        out[id] = Number(row.views_count) || 0;
+      }
+      return out;
+    } catch (e) {
+      if (!isListingViewCountsMissingError(e)) throw e;
+      const { rows } = await getPool().query<{ listing_id: string; views_count: string }>(
+        `SELECT listing_id, COUNT(*)::text AS views_count
+         FROM listing_view_events
+         WHERE listing_id = ANY($1::text[])
+         GROUP BY listing_id`,
+        [boundIds],
+      );
+      const out: Record<string, number> = {};
+      for (const id of clean) out[id] = 0;
+      for (const row of rows) {
+        const id = String(row.listing_id ?? "").trim();
+        if (!id) continue;
+        out[id] = Number(row.views_count) || 0;
+      }
+      return out;
     }
-    return out;
   });
 }
 
@@ -178,6 +226,7 @@ async function insertViewEventPg(
     anonymousViewerId: string | null;
     ipHash: string | null;
     userAgentHash: string | null;
+    location?: ListingViewLocationHint;
   },
 ): Promise<void> {
   const params = [
@@ -186,13 +235,41 @@ async function insertViewEventPg(
     bindListingViewSqlTextOrNull("viewer_fingerprint", args.anonymousViewerId),
     bindListingViewSqlTextOrNull("ip_hash", args.ipHash),
     bindListingViewSqlTextOrNull("user_agent_hash", args.userAgentHash),
+    bindListingViewSqlTextOrNull("viewer_city", args.location?.city),
+    bindListingViewSqlTextOrNull("viewer_region", args.location?.region),
+    bindListingViewSqlTextOrNull("viewer_country", args.location?.country),
   ];
-  await client.query(
-    `INSERT INTO listing_view_events
-       (listing_id, viewer_user_id, viewer_fingerprint, ip_hash, user_agent_hash)
-     VALUES ($1, $2, $3, $4, $5)`,
-    params,
-  );
+  try {
+    await client.query(
+      `INSERT INTO listing_view_events
+         (listing_id, viewer_user_id, viewer_fingerprint, ip_hash, user_agent_hash,
+          viewer_city, viewer_region, viewer_country)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      params,
+    );
+  } catch (e) {
+    // Location columns arrive with the P2 migration; retry without them so
+    // view recording keeps working on a pre-migration database.
+    if (!isListingViewLocationColumnsMissingError(e)) throw e;
+    await client.query(
+      `INSERT INTO listing_view_events
+         (listing_id, viewer_user_id, viewer_fingerprint, ip_hash, user_agent_hash)
+       VALUES ($1, $2, $3, $4, $5)`,
+      params.slice(0, 5),
+    );
+  }
+  // Keep the aggregate counter in the same transaction as the event insert.
+  // Missing table (pre-migration) is tolerated: reads fall back to COUNT(*).
+  try {
+    await client.query(
+      `INSERT INTO listing_view_counts (listing_id, views_count)
+       VALUES ($1, 1)
+       ON CONFLICT (listing_id) DO UPDATE SET views_count = listing_view_counts.views_count + 1`,
+      [bindListingViewSqlText("listing_id", args.listingId)],
+    );
+  } catch (e) {
+    if (!isListingViewCountsMissingError(e)) throw e;
+  }
 }
 
 export async function recordListingView(input: RecordListingViewInput): Promise<{
@@ -269,6 +346,7 @@ export async function recordListingView(input: RecordListingViewInput): Promise<
               anonymousViewerId,
               ipHash,
               userAgentHash,
+              location: input.location,
             });
           }
           const count = await readAggregateCount(listingId, client);
@@ -329,7 +407,34 @@ export async function getListingViewStatsForOwner(listingId: string): Promise<Li
   const last30Days = Number(w?.last30) || 0;
   const uniqueViewers = Number(w?.unique_viewers) || 0;
 
-  const cities: ListingViewStatsPayload["cities"] = [];
+  let cities: ListingViewStatsPayload["cities"] = [];
+  try {
+    const { rows: cityRows } = await pool.query<{ city: string; views: string }>(
+      `SELECT btrim(viewer_city) AS city, COUNT(*)::text AS views
+       FROM listing_view_events
+       WHERE listing_id = $1
+         AND created_at >= to_timestamp($2 / 1000.0)
+         AND viewer_city IS NOT NULL
+         AND btrim(viewer_city) <> ''
+       GROUP BY 1
+       ORDER BY COUNT(*) DESC, 1 ASC
+       LIMIT 10`,
+      [bindListingViewSqlText("listing_id", id), last30Start],
+    );
+    cities = cityRows.map((row) => {
+      const views = Number(row.views) || 0;
+      return {
+        city: row.city,
+        views,
+        share: last30Days > 0 ? Math.round((views / last30Days) * 1000) / 10 : 0,
+      };
+    });
+  } catch (e) {
+    // viewer_city column arrives with the P2 migration; degrade to empty list.
+    if (process.env.NODE_ENV === "development") {
+      console.warn("[listing-views] cities aggregation unavailable:", e);
+    }
+  }
 
   const { rows: dailyRows } = await pool.query<{ day: string; views: string }>(
     `SELECT to_char((created_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS day, COUNT(*)::text AS views

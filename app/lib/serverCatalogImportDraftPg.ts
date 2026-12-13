@@ -15,7 +15,6 @@ import { buildDraftWarnings } from "./catalogImportEnrich";
 import { catalogCompanyOriginFromDraftPayload } from "./catalogCompanyOrigin";
 import { slugifyCatalogText } from "./catalogSlug";
 import { normalizeCatalogCompanyCities } from "./catalogCompanyCities";
-import { pgEnsureCategoriesSeeded } from "./serverCatalogPg";
 
 type DraftRow = {
   id: number;
@@ -588,7 +587,6 @@ export async function pgPublishImportDrafts(ids: number[]): Promise<{
 }> {
   if (ids.length === 0) return { published: 0, skipped: 0, slugs: [] };
   const pool = getPool();
-  await pgEnsureCategoriesSeeded();
 
   const { rows: drafts } = await pool.query<DraftRow>(
     `SELECT * FROM catalog_company_import_drafts WHERE id = ANY($1::int[])`,

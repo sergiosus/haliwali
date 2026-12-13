@@ -64,6 +64,20 @@ export type CatalogCompanyProfile = CatalogCompanyListItem & {
   services: string[];
 };
 
+export type CatalogReportStatus = "open" | "reviewed" | "resolved" | "dismissed";
+
+export const CATALOG_REPORT_STATUSES: readonly CatalogReportStatus[] = [
+  "open",
+  "reviewed",
+  "resolved",
+  "dismissed",
+];
+
+export function normalizeCatalogReportStatus(raw: unknown): CatalogReportStatus | null {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return (CATALOG_REPORT_STATUSES as readonly string[]).includes(s) ? (s as CatalogReportStatus) : null;
+}
+
 export type CatalogReport = {
   id: number;
   companyId: number | null;

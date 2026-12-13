@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { denyIfMutationOriginForbidden } from "../../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../lib/serverUserModerationBlock";
 import {
   isChatParticipant,
   registerChatMessage,
@@ -17,6 +18,8 @@ export async function POST(req: Request) {
 
   const userId = await getUserIdFromSessionCookie();
   if (!userId) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+  const modForbidden = await moderationBlockedForbidden(userId);
+  if (modForbidden) return modForbidden;
 
   const body = (await req.json().catch(() => ({}))) as {
     chatId?: string;

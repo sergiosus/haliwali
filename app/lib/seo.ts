@@ -56,11 +56,6 @@ export function listingPath(id: string, title: string) {
   return `/listing/${id}${slug ? `-${slug}` : ""}`;
 }
 
-export function extractListingIdFromSlug(slugOrId: string) {
-  // Accept both "id" and "id-title-slug".
-  return slugOrId.split("-")[0] ?? slugOrId;
-}
-
 export function truncateMetaDescription(text: string, min = 120, max = 160) {
   const t = text.trim().replace(/\s+/g, " ");
   if (t.length <= max) return t;

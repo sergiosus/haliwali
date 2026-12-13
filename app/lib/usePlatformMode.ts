@@ -8,6 +8,8 @@ const DEFAULT_RESTRICTED: PlatformModeSnapshot = {
   publicPostingEnabled: false,
   publicChatEnabled: false,
   publicLoginEnabled: false,
+  yandexMarketEnabled: false,
+  yandexTravelEnabled: false,
 };
 
 /** Client mirror of server flags (enforcement remains on the API). */
@@ -27,6 +29,8 @@ export function usePlatformMode(): PlatformModeSnapshot & { loaded: boolean } {
           publicPostingEnabled: Boolean(d.publicPostingEnabled),
           publicChatEnabled: Boolean(d.publicChatEnabled),
           publicLoginEnabled: Boolean(d.publicLoginEnabled),
+          yandexMarketEnabled: Boolean(d.yandexMarketEnabled),
+          yandexTravelEnabled: Boolean(d.yandexTravelEnabled),
         });
       } catch {
         /* keep restricted defaults */

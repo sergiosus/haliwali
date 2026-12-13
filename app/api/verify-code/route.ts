@@ -38,6 +38,7 @@ export async function POST(req: Request) {
   const result = await verifyVerificationCode({
     valueRaw: normalized,
     type,
+    purpose: "login",
     codeRaw: body.code ?? "",
     codesPath: CODES_PATH,
     verifiedPath: VERIFIED_PATH,

@@ -1,4 +1,4 @@
-import { usesPostgres } from "./pgPool";
+import { usesPostgres, withPgTransaction } from "./pgPool";
 import type { Listing, ListingStatus } from "./listingModel";
 import { isListingPubliclyListed, normalizeListingLifecycle } from "./listingModel";
 import * as pg from "./serverListingsPg";
@@ -31,12 +31,30 @@ export function listingForPublicViewer(listing: Listing): Listing {
   return raw;
 }
 
+/**
+ * Expired soft-delete cleanup is a DELETE sweep — throttle it so it does not
+ * run on every bootstrap/listings request. At most once per interval per
+ * process; correctness does not depend on it running every call.
+ */
+export const EXPIRED_LISTING_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+let lastExpiredListingCleanupAt = 0;
+
+export function expiredListingCleanupDue(nowMs: number = Date.now()): boolean {
+  return nowMs - lastExpiredListingCleanupAt >= EXPIRED_LISTING_CLEANUP_INTERVAL_MS;
+}
+
+async function runExpiredListingCleanupThrottled(cleanup: () => Promise<unknown>): Promise<void> {
+  if (!expiredListingCleanupDue()) return;
+  lastExpiredListingCleanupAt = Date.now();
+  await cleanup();
+}
+
 export async function listBootstrap(userId: string | null, isAdmin: boolean): Promise<Listing[]> {
   if (usesPostgres()) {
-    await pg.pgRunExpiredSoftDeleteCleanup();
+    await runExpiredListingCleanupThrottled(() => pg.pgRunExpiredSoftDeleteCleanup());
     return pg.pgListBootstrap(userId, isAdmin);
   }
-  await json.jsonRunExpiredSoftDeleteCleanup();
+  await runExpiredListingCleanupThrottled(() => json.jsonRunExpiredSoftDeleteCleanup());
   return json.jsonListBootstrap(userId, isAdmin);
 }
 
@@ -63,6 +81,12 @@ export async function getListingForViewer(id: string, userId: string | null, isA
   const uid = userId?.trim() ?? "";
   if (uid && (l.ownerId ?? "").trim() === uid) return l;
   if (!isListingPubliclyListed(l)) return null;
+  // Listings of removed (soft-deleted/purged) owners are hidden from public viewers.
+  const ownerId = (l.ownerId ?? "").trim();
+  if (ownerId) {
+    const { isUserRemovedFromPlatform } = await import("./serverUserSoftDelete");
+    if (await isUserRemovedFromPlatform(ownerId)) return null;
+  }
   return listingForPublicViewer(l);
 }
 
@@ -128,9 +152,11 @@ export async function deleteListingsByOwner(ownerId: string): Promise<void> {
   const oid = ownerId.trim();
   if (!oid) return;
   if (usesPostgres()) {
-    const ids = await pg.pgListListingIdsByOwner(oid);
-    await pg.pgDeleteListingsByOwner(oid);
-    await removeReportsTargetingListingIds(ids);
+    await withPgTransaction(async (client) => {
+      const ids = await pg.pgListListingIdsByOwner(oid, client);
+      await pg.pgDeleteListingsByOwner(oid, client);
+      await removeReportsTargetingListingIds(ids, client);
+    });
   } else {
     const ids = await json.jsonCollectListingIdsByOwner(oid);
     await json.jsonDeleteListingsByOwner(oid);
@@ -150,6 +176,12 @@ export async function categoryCounts(): Promise<Record<string, number>> {
 
 export async function countSellerActiveListings(ownerId: string): Promise<number> {
   return usesPostgres() ? pg.pgCountSellerActiveListings(ownerId) : json.jsonCountSellerActiveListings(ownerId);
+}
+
+export async function countSellerActiveListingsBatch(ownerIds: readonly string[]): Promise<Record<string, number>> {
+  return usesPostgres()
+    ? pg.pgCountSellerActiveListingsBatch(ownerIds)
+    : json.jsonCountSellerActiveListingsBatch(ownerIds);
 }
 
 export async function listPublicListingsByOwner(ownerId: string): Promise<Listing[]> {

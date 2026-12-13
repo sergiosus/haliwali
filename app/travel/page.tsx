@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { BackNavButton } from "../components/BackNavButton";
 import { YandexTravelHotelsWidget } from "../components/travel/YandexTravelHotelsWidget";
+import { isYandexTravelEnabled } from "../lib/partnerIntegrations";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Путешествия | Haliwali",
@@ -9,6 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default function TravelPage() {
+  if (!isYandexTravelEnabled()) notFound();
   return (
     <div className="min-h-full min-w-0 overflow-x-hidden bg-black/[0.03] text-black">
       <div className="mx-auto w-full max-w-[1100px] px-4 sm:px-6">

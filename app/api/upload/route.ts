@@ -6,15 +6,27 @@ import { fileTypeFromBuffer } from "file-type";
 import { LISTING_PHOTO_ALLOWED_MIMES, LISTING_PHOTO_MAX_BYTES } from "../../lib/listingPhotoLimits";
 import { denyIfMutationOriginForbidden } from "../../lib/serverCsrf";
 import { getUserIdFromSessionCookie } from "../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../lib/serverUserModerationBlock";
 import { adminPrivilegesActive } from "../../lib/serverAdminSession";
 import {
   isPublicPostingEnabled,
   PLATFORM_POSTING_DISABLED_MESSAGE,
 } from "../../lib/platformMode";
+import {
+  contentLengthExceeds,
+  enforceUploadRateLimits,
+  readRequestBodyWithCap,
+  UPLOAD_BODY_OVERHEAD_BYTES,
+} from "../../lib/serverUploadGuard";
 
 export const runtime = "nodejs";
 
 const ALLOWED_MIMES = new Set<string>(LISTING_PHOTO_ALLOWED_MIMES);
+
+const BODY_CAP_BYTES = LISTING_PHOTO_MAX_BYTES + UPLOAD_BODY_OVERHEAD_BYTES;
+const RATE_WINDOW_MS = 60 * 60 * 1000;
+const USER_RATE_LIMIT = 30;
+const IP_RATE_LIMIT = 60;
 
 function extFromMime(mime: string) {
   if (mime === "image/jpeg") return "jpg";
@@ -29,6 +41,8 @@ export async function POST(req: Request) {
 
   const userId = await getUserIdFromSessionCookie();
   if (!userId) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+  const modForbidden = await moderationBlockedForbidden(userId);
+  if (modForbidden) return modForbidden;
 
   const admin = await adminPrivilegesActive();
   if (!isPublicPostingEnabled() && !admin) {
@@ -38,7 +52,35 @@ export async function POST(req: Request) {
     );
   }
 
-  const form = await req.formData();
+  if (contentLengthExceeds(req, BODY_CAP_BYTES)) {
+    return NextResponse.json({ error: "File too large" }, { status: 413 });
+  }
+
+  const limited = await enforceUploadRateLimits({
+    req,
+    userId,
+    ipRatePath: ".data/listing-upload-ip-rate-limits.json",
+    userScope: "upload_listing_user",
+    userLimit: USER_RATE_LIMIT,
+    ipLimit: IP_RATE_LIMIT,
+    windowMs: RATE_WINDOW_MS,
+  });
+  if (limited) return limited;
+
+  const body = await readRequestBodyWithCap(req, BODY_CAP_BYTES);
+  if (!body) {
+    return NextResponse.json({ error: "File too large" }, { status: 413 });
+  }
+  if (body.length === 0) {
+    return NextResponse.json({ error: "No file provided" }, { status: 400 });
+  }
+
+  const reparsed = new Request(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: new Uint8Array(body),
+  });
+  const form = await reparsed.formData();
   const file = form.get("file");
   if (!file || !(file instanceof File)) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });

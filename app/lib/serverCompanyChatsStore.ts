@@ -138,53 +138,9 @@ function conversationFromPg(c: PgCompanyConvRow, messages: StoredCompanyChatMess
   };
 }
 
-async function ensureCompanyChatTables(): Promise<void> {
-  if (!usesPostgres()) return;
-  const pool = getPool();
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS company_conversations (
-      conversation_id TEXT PRIMARY KEY,
-      company_id INTEGER NOT NULL,
-      company_title TEXT NOT NULL,
-      owner_user_id TEXT NOT NULL,
-      customer_id TEXT NOT NULL,
-      participant_ids TEXT[] NOT NULL,
-      last_message_text TEXT NOT NULL DEFAULT '',
-      last_message_at BIGINT NOT NULL,
-      created_at BIGINT NOT NULL,
-      updated_at BIGINT NOT NULL,
-      provider TEXT NOT NULL DEFAULT 'internal',
-      external_chat_id TEXT
-    )
-  `);
-  await pool.query(`CREATE INDEX IF NOT EXISTS company_conversations_participants_idx ON company_conversations USING GIN (participant_ids)`);
-  await pool.query(`CREATE INDEX IF NOT EXISTS company_conversations_company_last_message_at_idx ON company_conversations (company_id, last_message_at DESC)`);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS company_messages (
-      conversation_id TEXT NOT NULL REFERENCES company_conversations (conversation_id) ON DELETE CASCADE,
-      message_id TEXT NOT NULL,
-      company_id INTEGER NOT NULL,
-      sender_id TEXT NOT NULL,
-      recipient_id TEXT NOT NULL,
-      type TEXT NOT NULL DEFAULT 'text',
-      text TEXT NOT NULL DEFAULT '',
-      file_url TEXT,
-      file_name TEXT,
-      sender_name TEXT,
-      reply_to_message_id TEXT,
-      reply_to_text TEXT,
-      edited_at TEXT,
-      created_at BIGINT NOT NULL,
-      read_at BIGINT,
-      provider TEXT NOT NULL DEFAULT 'internal',
-      external_message_id TEXT,
-      provider_metadata JSONB,
-      PRIMARY KEY (conversation_id, message_id)
-    )
-  `);
-  await pool.query(`CREATE INDEX IF NOT EXISTS company_messages_conversation_created_at_idx ON company_messages (conversation_id, created_at ASC)`);
-  await pool.query(`CREATE INDEX IF NOT EXISTS company_messages_recipient_read_at_idx ON company_messages (recipient_id, read_at)`);
-}
+// Company chat schema is managed by versioned migrations
+// (db/migrations/20260526_company_chats.sql + 20260528_chat_message_providers.sql).
+// No runtime DDL is executed on request paths.
 
 async function readJson<T>(p: string, fallback: T): Promise<T> {
   try {
@@ -242,7 +198,6 @@ export async function getCompanyConversation(conversationId: string): Promise<Co
   const cid = conversationId.trim();
   if (!cid) return null;
   if (usesPostgres()) {
-    await ensureCompanyChatTables();
     const pool = getPool();
     const { rows } = await pool.query<PgCompanyConvRow>(
       `SELECT ${PG_COMPANY_CONV_SELECT}
@@ -269,7 +224,6 @@ export async function listCompanyConversationsForUser(userId: string): Promise<C
   const uid = userId.trim();
   if (!uid) return [];
   if (usesPostgres()) {
-    await ensureCompanyChatTables();
     const pool = getPool();
     const { rows } = await pool.query<PgCompanyConvRow>(
       `SELECT ${PG_COMPANY_CONV_SELECT}
@@ -330,7 +284,6 @@ export async function appendCompanyChatMessage(input: {
     ...(input.replyToText ? { replyToText: input.replyToText } : {}),
   };
   if (usesPostgres()) {
-    await ensureCompanyChatTables();
     const pool = getPool();
     const client = await pool.connect();
     try {
@@ -419,7 +372,6 @@ export async function markCompanyConversationRead(conversationId: string, userId
   if (!cid || !uid) return 0;
   const now = Date.now();
   if (usesPostgres()) {
-    await ensureCompanyChatTables();
     const res = await getPool().query(
       `UPDATE company_messages SET read_at = $3 WHERE conversation_id = $1 AND recipient_id = $2 AND read_at IS NULL`,
       [cid, uid, now],

@@ -9,7 +9,7 @@ import {
 } from "../../../lib/listingModel";
 import { getAdminPrivilegedFailure, restDenyPrivilegedAdminResponse } from "../../../lib/serverAdminSession";
 import { listBootstrap } from "../../../lib/serverListingsStore";
-import { purgeListingReportsNotInValidIdSet, readAllReports } from "../../../lib/serverTrustStore";
+import { readAllReports } from "../../../lib/serverTrustStore";
 import { readUsersDb } from "../../../lib/serverUsersStore";
 
 export const runtime = "nodejs";
@@ -36,8 +36,9 @@ export async function GET() {
     if (oid) listingOwnerById.set(nid, oid);
   }
 
-  await purgeListingReportsNotInValidIdSet(validListingIdSet);
-
+  // Orphan listing reports (target deleted) are filtered out below; they are
+  // removed eagerly by hardDeleteListingById / deleteAllListings instead of
+  // mutating state inside a GET handler.
   const reports = (await readAllReports(800)).filter((r) => !r.dismissed);
   const visibleReports = reports.filter((r) => {
     if (r.targetType !== "listing") return true;

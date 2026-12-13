@@ -1,0 +1,40 @@
+# docker-compose override for the production Jitsi deployment.
+#
+# Apply:  cd /opt/docker-jitsi-meet
+#         docker compose -f docker-compose.yml -f /path/to/docker-compose.override.yml up -d
+#
+# Goals:
+#   1. Bind web ports to localhost only — nginx is the sole public entry
+#      point (meet.haliwali.ru -> https://127.0.0.1:8443). This removes the
+#      publicly reachable plaintext :8000 and direct :8443 endpoints that
+#      currently bypass nginx/TLS and UFW (docker-proxy ignores UFW).
+#   2. Keep JVB UDP 10000 public — required for WebRTC media.
+#   3. Bound container memory on the 1.9 GB VPS so Jitsi cannot starve
+#      Next.js/PostgreSQL.
+#   4. Pin image versions instead of :unstable (fill in verified tags).
+
+services:
+  web:
+    image: jitsi/web:STABLE_TAG_HERE   # e.g. stable-11057 or current stable release
+    ports:
+      - "127.0.0.1:8000:80"     # localhost only (was 0.0.0.0:8000)
+      - "127.0.0.1:8443:443"    # localhost only (was 0.0.0.0:8443)
+    mem_limit: 384m
+    cpus: 0.75
+
+  prosody:
+    image: jitsi/prosody:STABLE_TAG_HERE
+    mem_limit: 256m
+
+  jicofo:
+    image: jitsi/jicofo:STABLE_TAG_HERE
+    mem_limit: 256m
+
+  jvb:
+    image: jitsi/jvb:STABLE_TAG_HERE
+    # UDP 10000 MUST stay published on all interfaces for WebRTC.
+    ports:
+      - "10000:10000/udp"
+    mem_limit: 768m
+    # JVB is the heavy component; on 1.9 GB total this leaves headroom
+    # for Next.js (~300m) + PostgreSQL (~200m) + OS.

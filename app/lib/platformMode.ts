@@ -42,11 +42,15 @@ export function isPublicLoginEnabled(): boolean {
   return parseEnvBool(process.env.PUBLIC_LOGIN_ENABLED, false);
 }
 
+import { isYandexMarketEnabled, isYandexTravelEnabled } from "./partnerIntegrations";
+
 export type PlatformModeSnapshot = {
   publicRegistrationEnabled: boolean;
   publicPostingEnabled: boolean;
   publicChatEnabled: boolean;
   publicLoginEnabled: boolean;
+  yandexMarketEnabled: boolean;
+  yandexTravelEnabled: boolean;
 };
 
 export function getPlatformModeSnapshot(): PlatformModeSnapshot {
@@ -55,6 +59,8 @@ export function getPlatformModeSnapshot(): PlatformModeSnapshot {
     publicPostingEnabled: isPublicPostingEnabled(),
     publicChatEnabled: isPublicChatEnabled(),
     publicLoginEnabled: isPublicLoginEnabled(),
+    yandexMarketEnabled: isYandexMarketEnabled(),
+    yandexTravelEnabled: isYandexTravelEnabled(),
   };
 }
 

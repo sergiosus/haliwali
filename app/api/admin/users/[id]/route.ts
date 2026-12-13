@@ -14,7 +14,7 @@ import {
 } from "../../../../lib/adminUsersAggregate";
 import { getAdminPrivilegedFailure, restDenyPrivilegedAdminResponse } from "../../../../lib/serverAdminSession";
 import { listBootstrap } from "../../../../lib/serverListingsStore";
-import { isUserModerationBlocked, moderationBlockedAt } from "../../../../lib/serverModerationBlockedStore";
+import { isUserModerationBlocked, moderationBlockDetails } from "../../../../lib/serverModerationBlockedStore";
 import { readAllReports } from "../../../../lib/serverTrustStore";
 import { readUsersDb } from "../../../../lib/serverUsersStore";
 
@@ -38,7 +38,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const reports = filterReportsWithExistingListingTargets(await readAllReports(5000), listings);
   const listingOwners = buildListingOwnerMap(listings);
   const moderationBlocked = await isUserModerationBlocked(id);
-  const blockedAt = moderationBlocked ? await moderationBlockedAt(id) : undefined;
+  const blockDetails = moderationBlocked ? await moderationBlockDetails(id) : null;
+  const blockedAt = blockDetails?.blockedAt;
   const { total, active } = countListingsForOwner(listings, id);
   const reportsCount = reportsCountForUser(id, reports, listingOwners);
 
@@ -73,6 +74,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       status: adminUserStatus(u, moderationBlocked),
       moderationBlocked,
       ...(typeof blockedAt === "number" ? { moderationBlockedAt: blockedAt } : {}),
+      ...(blockDetails?.reason ? { moderationBlockReason: blockDetails.reason } : {}),
+      ...(blockDetails?.blockedBy ? { moderationBlockedBy: blockDetails.blockedBy } : {}),
       listingsCount: total,
       activeListingsCount: active,
       reportsCount,

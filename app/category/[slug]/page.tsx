@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { isPublicStatus, useListingsStore } from "../../lib/listings";
+import { isListingPubliclyListed, useListingsStore } from "../../lib/listings";
 import { allDirectoryItems, getDirectoryItemBySlug, normalizeQuery } from "../../lib/directory";
 import { listingMatchesDirectoryCategorySlug } from "../../lib/categoryLegacyMap";
 import { matchesListingQuery } from "../../lib/search";
@@ -66,7 +66,7 @@ export default function CategoryPage() {
 
     if (!item) return [];
 
-    const base = listings.filter((l) => isPublicStatus(l.status));
+    const base = listings.filter((l) => isListingPubliclyListed(l));
     const byType = base.filter((l) => item.listingTypes.includes(l.type));
     const byCategory = byType.filter((l) => listingMatchesDirectoryCategorySlug(l, slug));
     const selectedCityName = (city ?? "").trim();

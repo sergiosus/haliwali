@@ -8,6 +8,14 @@
 //   DATABASE_URL=postgres://... node scripts/db-migrate.mjs --mark-applied <file> [...]
 //   add --yes to skip the interactive confirmation prompt (non-interactive deploys)
 //
+// Connection string resolution (role separation, see docs/vps-hardening-runbook.md S3):
+//   - MIGRATION_DATABASE_URL set   → used EXCLUSIVELY for migrations
+//     (should point at the DDL-capable migration role).
+//   - MIGRATION_DATABASE_URL unset → falls back to DATABASE_URL for
+//     backward compatibility during the transition period.
+//   The application runtime (app/lib/pgPool.ts) reads ONLY DATABASE_URL
+//   and never sees migration credentials.
+//
 // Safety properties:
 //   - NEVER touches db/schema.sql or db/init.sql (those are baselines, not
 //     versioned migrations — apply them manually, see DEPLOY_VPS.md).
@@ -272,16 +280,42 @@ export async function runApply({ pool, files, assumeYes = false, log = console.l
   });
 }
 
+/**
+ * Resolve the connection string migrations must use.
+ * MIGRATION_DATABASE_URL wins when set; DATABASE_URL is the transition
+ * fallback. Returns null when neither is configured.
+ * The runtime app pool never calls this — it only reads DATABASE_URL.
+ */
+export function resolveMigrationDatabaseUrl(env = process.env) {
+  const mig = (env.MIGRATION_DATABASE_URL ?? "").trim();
+  if (mig) return { url: mig, source: "MIGRATION_DATABASE_URL", fallback: false };
+  const db = (env.DATABASE_URL ?? "").trim();
+  if (db) return { url: db, source: "DATABASE_URL", fallback: true };
+  return { url: "", source: "none", fallback: false };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const flags = new Set(args.filter((a) => a.startsWith("--")));
   const positional = args.filter((a) => !a.startsWith("--"));
   const assumeYes = flags.has("--yes");
 
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const resolved = resolveMigrationDatabaseUrl();
+  const databaseUrl = resolved.url;
   if (!databaseUrl) {
-    console.error("DATABASE_URL is required. Point it at the target database.");
+    console.error(
+      "No migration connection string. Set MIGRATION_DATABASE_URL " +
+        "(preferred — DDL-capable migration role) or DATABASE_URL.",
+    );
     process.exit(2);
+  }
+  if (resolved.fallback) {
+    console.log(
+      "note: MIGRATION_DATABASE_URL unset — using DATABASE_URL for migrations " +
+        "(transition mode; see docs/vps-hardening-runbook.md S3)",
+    );
+  } else {
+    console.log("note: using MIGRATION_DATABASE_URL for migrations");
   }
 
   const target = parseDatabaseTarget(databaseUrl);

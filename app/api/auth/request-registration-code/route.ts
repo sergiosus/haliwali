@@ -12,7 +12,7 @@ import bcrypt from "bcryptjs";
 import { isValidPhone, normalizeEmail, normalizePhone, PHONE_VALIDATION_MESSAGE } from "../../../lib/identity";
 import { userEmailOrPhoneTaken } from "../../../lib/serverUsersStore";
 import { sendMail } from "../../../lib/serverMail";
-import { otpGenerate6, otpHash } from "../../../lib/serverSms";
+import { otpGenerate6, otpHashForPurpose } from "../../../lib/serverSms";
 import {
   type PendingRegistration,
   registrationFindLatestForCooldown,
@@ -148,7 +148,7 @@ export async function POST(req: Request) {
   if (isDevBypass) {
     code = otpGenerate6();
   } else if (confirmMethod === "phone") {
-    const sms = await sendPhoneCode({ phoneRaw: phone, codesPath: SMS_CODES_PATH, ratePath: SMS_RATE_PATH });
+    const sms = await sendPhoneCode({ phoneRaw: phone, purpose: "registration", codesPath: SMS_CODES_PATH, ratePath: SMS_RATE_PATH });
     if (!sms.ok) {
       return NextResponse.json({ error: sms.error, cooldownSec: sms.cooldownSec ?? 0 }, { status: sms.status });
     }
@@ -173,7 +173,7 @@ export async function POST(req: Request) {
     phone,
     passwordHash: await bcrypt.hash(password, 10),
     confirmMethod,
-    codeHash: code ? otpHash(code) : "",
+    codeHash: code ? otpHashForPurpose(`registration:${confirmMethod}`, identifier, code) : "",
     expiresAt: now + EXPIRY_MS,
     attempts: 0,
     consumed: false,

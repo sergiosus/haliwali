@@ -26,10 +26,10 @@ This guide prepares a **safe single-node VPS** deployment without changing appli
 | Requirement | Notes |
 |------------|--------|
 | **OS** | Linux (typical VPS) with SSH |
-| **Node.js** | **>= 20.9** (Next.js 16 requirement). Pin e.g. Node 22 LTS; there is no `engines` field yet — verify `node --version` on the server before deploy. |
+| **Node.js** | **>= 20.9** (Next.js 16 requirement). Pin e.g. Node 22 LTS — there is no `engines` field or `.nvmrc`, so verify `node --version` on the server before deploy. |
 | **npm** | This repo uses `package-lock.json` — **do not use pnpm/yarn** (no pnpm lockfile exists). |
 | **PostgreSQL** | 14+ recommended; database and role created in advance |
-| **Reverse proxy** | Nginx or Caddy in front of Node (TLS termination, `X-Forwarded-*`). The app trusts `x-forwarded-for` for rate limiting — the proxy **must** overwrite client-supplied XFF. |
+| **Reverse proxy** | Nginx or Caddy in front of Node (TLS termination, `X-Forwarded-*`). IP rate limits trust forwarding headers **only when `TRUST_FORWARDED_HEADERS=true`** is set — enable it only after the proxy is configured to sanitize client-supplied forwarding headers (see §2 and §8). |
 
 ---
 
@@ -44,12 +44,32 @@ Copy `.env.production.example` to `.env.production` on the server and fill secre
 
 **Canonical host:** serve the site at **`https://haliwali.ru`**. At the reverse proxy, redirect **`https://www.haliwali.ru`** → **`https://haliwali.ru`** (301) for all paths so browsers and crawlers never treat `www` as canonical.
 
+**Forwarded-header contract (required before `TRUST_FORWARDED_HEADERS=true`)**
+
+The app reads the **rightmost** `X-Forwarded-For` entry as the client IP. The proxy must therefore append the real TCP peer address and must not pass a client-supplied XFF through unchanged. Nginx example:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    # Appends the real client IP last; client-injected leftmost entries are ignored by the app.
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Host $host;
+    # Must be large enough for chat uploads (10 MB file + multipart overhead).
+    client_max_body_size 12m;
+}
+```
+
+Do **not** use `proxy_set_header X-Forwarded-For $http_x_forwarded_for;` or omit the header entirely — either lets clients spoof their IP and bypass IP rate limits. If no trusted proxy exists, leave `TRUST_FORWARDED_HEADERS` unset (app ignores forwarding headers).
+
 **Strongly recommended**
 
 - **`NEXT_PUBLIC_YANDEX_MAPS_API_KEY`** — Location picker / map. Restrict key by HTTP Referer in Yandex developer settings.
 - **`HALIWALI_ADMIN_USER_IDS`** — Space/comma-separated user IDs allowed to use privileged admin APIs (together with `users.is_admin` / `role='admin'`). Required for admin access in production; the legacy `admin_session` password cookie alone grants nothing in production.
 - **`SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_FROM_NAME`** — outbound email (OTP, password reset). Without these, mail-dependent flows cannot deliver.
-- **`SMS_PROVIDER_URL` / `SMS_PROVIDER_API_KEY`** — only needed if phone OTP is ever enabled.
+- **`SMS_PROVIDER_URL` / `SMS_PROVIDER_API_KEY`** — only needed if phone OTP is ever enabled. Non-2xx provider responses are treated as delivery failures.
+- **`OTP_HASH_SECRET`** — HMAC secret for OTP code hashing (recommended; falls back to a `DATABASE_URL`-derived key when unset, dev-only constant otherwise).
+- **`TRUST_FORWARDED_HEADERS=true`** — required for per-IP rate limits to see real client IPs. **Set only after** the reverse proxy is configured per below; when unset in production the app ignores `X-Forwarded-For`/`X-Real-IP` entirely (all clients share one rate-limit bucket — safe but coarse).
 
 **Feature flags (keep unset/false while platform is admin-managed)**
 
@@ -62,6 +82,10 @@ Copy `.env.production.example` to `.env.production` on the server and fill secre
 - `DEBUG_AUTH`, `NEXT_PUBLIC_DEBUG_AUTH`, `DEV_SHOW_OTP_CODES`
 
 **Optional integrations (only if used):** `AI_PROVIDER` + `YANDEX_GPT_*` / `GIGACHAT_*` / `OPENAI_*` (chat AI features), `SEARCH_*` + `DATAFORSEO_LOGIN` (external supplier search), `EBAY_*` (marketplace aggregation), `YANDEX_XML_USER` (Yandex Turbo feed).
+
+**Optional: Jitsi private-room JWT** — `JITSI_JWT_APP_SECRET` (shared with Jitsi `JWT_APP_SECRET`), `JITSI_JWT_APP_ID`, `JITSI_JWT_AUDIENCE`, `JITSI_JWT_TTL_SECONDS`. Leave unset for anonymous Jitsi joins. Rollout steps: `deploy/jitsi/README.md` + `deploy/jitsi/jitsi-jwt.env.example`.
+
+**Operational configs:** hardened nginx vhosts live in `deploy/nginx/` (upload body size, security headers, websocket map); Jitsi compose override + JWT env template in `deploy/jitsi/`; backup/recovery runbook in `docs/backup-and-recovery.md`; VPS hardening steps in `docs/vps-hardening-runbook.md`.
 
 ---
 
@@ -301,7 +325,7 @@ echo
 - [ ] TLS certificate valid (Let's Encrypt or provider); HSTS at the reverse proxy (app does not set it)
 - [ ] Firewall: only 80/443 public; PostgreSQL not exposed publicly unless required
 - [ ] `HALIWALI_ADMIN_USER_IDS` set for production admin privilege model
-- [ ] Reverse proxy overwrites `X-Forwarded-For` (rate limits trust it)
+- [ ] Reverse proxy appends real client IP via `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` (never passes client XFF through) **and** `TRUST_FORWARDED_HEADERS=true` is set in the app env — or the flag stays unset and per-IP limits use a single shared bucket
 - [ ] Yandex Maps API key restricted by referrer
 - [ ] `PUBLIC_*` flags remain unset/false while platform is admin-managed
 - [ ] Off-site or automated backups for **PostgreSQL** + **`.data`** + **`uploads_private`** + **`public/uploads`**
@@ -320,21 +344,28 @@ echo
 | `scripts/db-schema-check.mjs` | Static + live schema inventory/consistency checker |
 | `scripts/test-migrations.mjs` | Migration lint tests (`npm run test:migrations`) |
 | `scripts/test-migrate-runner.mjs` | Runner unit tests with a mocked pool (no DB required) |
+| `scripts/test-migration-database-url.mjs` | `MIGRATION_DATABASE_URL` resolution + runtime-isolation tests |
+| `deploy/nginx/` | Hardened vhost configs + install/rollback instructions |
+| `deploy/backups/` | `daily-backup.sh` (ready) + `offsite-backup.sh.example` (template) |
+| `docs/backup-and-recovery.md` | Backup schedule, RPO/RTO, restore drill, alerting |
+| `docs/vps-hardening-runbook.md` | Ordered server hardening steps S1–S10 with rollback |
+| `deploy/jitsi/` | **Deferred** — Jitsi JWT/compose artifacts, not in current scope |
 
 No application business logic was changed for this deployment guide.
 
 ---
 
-## 10. Yandex partner integrations
+## 10. Yandex partner integrations (suspended by default)
 
-| Integration | Route | Tracking | Notes |
+| Integration | Route | Tracking | Flag |
 |---|---|---|---|
-| Yandex Market | `/market` | outbound link `https://market.yandex.ru/?clid=15576455` | CLID identifies the Distribution tool type; ERID `MvGzQC9JbZnS6fV7C3JpBXNW` shown in the on-page ad disclosure. The equipment-specific ERID `MvGzQC9JbZnS6fV7C3JpABXB` is reserved for equipment creatives — do not reuse it on the general page. |
-| Yandex Travel | `/travel` | widget `hotelsSearchForm`, CLID `15575604`, `utm_source=distribution`, `utm_medium=cpa` | Values are hardcoded in `app/components/travel/YandexTravelHotelsWidget.tsx`; no env vars. |
+| Yandex Market | `/market` | outbound link `https://market.yandex.ru/?clid=15576455` | `YANDEX_MARKET_ENABLED` |
+| Yandex Travel | `/travel` | widget `hotelsSearchForm`, CLID `15575604`, `utm_source=distribution`, `utm_medium=cpa` | `YANDEX_TRAVEL_ENABLED` |
 
+- **Both integrations are disabled by default.** Only the literal value `true` enables each flag; missing/empty/other values keep the integration off. Enforcement is server-side: disabled routes return HTTP 404, nav links and sitemap entries are removed.
 - The `yandex_market` provider in `app/lib/externalMarketplaceProviders.ts` intentionally builds **plain** search URLs without CLID — those links are navigational marketplace search results, not the labelled partner placement.
 - If the partner program issues a different canonical link format, update `MARKET_URL` in `app/market/page.tsx` only; do not guess URL templates.
-- Verify CLID/ERID scope in the Yandex Distribution cabinet before changing disclosures.
+- **Reactivation checklist (legal gate):** before setting a flag to `true`, the operator must verify valid affiliate agreements, advertising marking/ERID requirements, valid identifiers, reporting arrangements, financial obligations, accuracy of legal documents, and personal-data/cookie disclosures.
 
 ## 11. Reconciling an existing populated database
 
@@ -350,3 +381,79 @@ For the current Timeweb PostgreSQL database that already contains data and possi
 8. **Rollback:** restore the `pg_dump` backup; application rollback is `pm2 restart`/redeploy of the previous build. Keep the previous build directory until smoke tests pass.
 
 Required manual approvals before step 6: backup verified, snapshot reconciliation clean, admin account confirmed, `PUBLIC_*` flags unset.
+
+---
+
+## 12. Ordered production deployment runbook (non-Jitsi scope)
+
+Single ordered procedure covering the P0–P2 remediation + infrastructure
+hardening **excluding all Jitsi work** (deferred — artifacts preserved
+under `deploy/jitsi/` but not part of this runbook).
+
+### Phase A — Pre-deployment (no downtime)
+
+1. **Backup first.** Run the current cron dump manually or wait for
+   03:00; verify: `pg_restore --list /var/backups/haliwali/backup_$(date +%F).dump | wc -l` > 10.
+   Install `deploy/backups/daily-backup.sh` → `/usr/local/bin/haliwali-backup.sh`
+   and update root crontab (see `docs/backup-and-recovery.md`). **No downtime.**
+2. **Code deploy.** `git pull` → `npm ci` → `rm -rf .next && npm run build`
+   → `pm2 restart haliwali --update-env` (or the systemd unit after S2).
+   Build runs while old process serves; restart = **~5–15 s downtime**.
+3. **Run pending migration:** `node scripts/db-migrate.mjs` (uses
+   `DATABASE_URL`; or `MIGRATION_DATABASE_URL` once S3 roles exist).
+   Migration `20261019_p2_indexes_view_stats.sql` is idempotent and
+   additive — safe to run before or after the code deploy; code
+   degrades gracefully either way. **No downtime.**
+
+### Phase B — Verification (no downtime)
+
+4. Smoke tests per §7 + `curl https://haliwali.ru/api/health` →
+   `{"db":"up"}` (or equivalent). Verify a >1 MB chat upload reaches the
+   app (after nginx reload below, not before).
+5. **Nginx:** install `deploy/nginx/haliwali.ru.conf` +
+   `nginx-hardening.conf` per `deploy/nginx/README.md` →
+   `nginx -t && systemctl reload nginx`. **No downtime.** Verify
+   `curl -sI https://haliwali.ru/` shows `server: nginx` (no version)
+   and security headers present.
+
+### Phase C — Hardening (scheduled window, each independently reversible)
+
+6. **S1** `.env.production` → `chmod 600` (+ `chown root:haliwali 640`
+   if S2 done). **No downtime.**
+7. **S3** PostgreSQL role split per `docs/vps-hardening-runbook.md` —
+   scratch-DB rehearsal first. Cutover = env change + restart
+   (**~10 s downtime**). Keep `haliwali_user` for rollback.
+8. **S2** non-root app user per runbook — systemd unit or
+   `sudo -u haliwali pm2`. **~30–60 s downtime.** Rollback: `pm2 save`
+   dump + root restart.
+9. **S7** fail2ban + sshd `PasswordAuthentication no` (after verifying
+   key auth in a second session). **No downtime.**
+10. **S8/S9** certbot `renew --dry-run`, logrotate check, monitoring
+    ping on `/api/health`. **No downtime.**
+
+### Phase D — Deferred (NOT in this deployment)
+
+- All Jitsi items (JWT, Prosody, compose override, port binding) —
+  postponed; `deploy/jitsi/` kept for the future window.
+- Off-site backup provider — blocked on approval; interim manual `scp`
+  of latest dump weekly (see `docs/backup-and-recovery.md`).
+
+### Rollback summary
+
+| Change | Rollback |
+|---|---|
+| Code deploy | `git checkout <prev-sha> && npm run build && pm2 restart` (migration is additive — old code tolerates it) |
+| Migration | none needed — additive/idempotent; drop new objects only if required |
+| nginx | restore `.bak` site files + `reload` |
+| PG roles | repoint `DATABASE_URL` to `haliwali_user` + restart |
+| non-root user | `systemctl disable haliwali`; `pm2 resurrect` as root |
+| sshd/fail2ban | revert config + reload; `fail2ban-client unban --all` if needed |
+
+### Pre-deploy checklist
+
+- [ ] Latest dump verified (`pg_restore --list`)
+- [ ] `npx tsc --noEmit` clean locally; `npm run build` clean on server
+- [ ] `node scripts/db-migrate.mjs --status` reviewed
+- [ ] `TRUST_FORWARDED_HEADERS=true` confirmed in `.env.production`
+- [ ] Maintenance window agreed for steps 7–8 (~1 min total downtime)
+- [ ] Rollback commands at hand (§12 table)

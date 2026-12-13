@@ -8,6 +8,7 @@ import {
   type ListingUrlImportErrorCode,
 } from "../../../lib/listingUrlImport";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../lib/serverUserModerationBlock";
 import { adminPrivilegesActive } from "../../../lib/serverAdminSession";
 import {
   isPublicPostingEnabled,
@@ -53,6 +54,8 @@ export async function POST(req: Request) {
   if (!sessionUserId) {
     return NextResponse.json({ ok: false, error: "UNAUTHORIZED", message: "Войдите в аккаунт" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(sessionUserId);
+  if (modForbidden) return modForbidden;
 
   const ip = extractIp(req);
   const rlIp = await checkIpRateLimit({

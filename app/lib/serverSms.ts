@@ -1,4 +1,4 @@
-import { createHash, randomInt } from "node:crypto";
+import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import nodemailer from "nodemailer";
 import { isDebugAuthServer } from "./debugAuth";
@@ -26,6 +26,8 @@ type VerifyType = "email" | "phone";
 type VerificationCodeRecord = {
   value: string;
   type: VerifyType;
+  /** `${purpose}:${type}` the code was issued for; absent on legacy dev records. */
+  purpose?: string;
   codeHash: string;
   expiresAt: number;
   attempts: number;
@@ -49,6 +51,61 @@ export function otpGenerate6(): string {
 
 export function otpHash(code: string): string {
   return sha256(code);
+}
+
+/** Server-side secret for OTP hashing. Env first; DATABASE_URL-derived fallback; dev-only constant last. */
+let cachedOtpSecret: string | null = null;
+function otpSecret(): string {
+  if (cachedOtpSecret) return cachedOtpSecret;
+  const env = (process.env.OTP_HASH_SECRET ?? process.env.SESSION_SECRET ?? "").trim();
+  if (env) {
+    cachedOtpSecret = env;
+    return env;
+  }
+  const dbUrl = (process.env.DATABASE_URL ?? "").trim();
+  if (dbUrl) {
+    cachedOtpSecret = createHash("sha256").update(`haliwali-otp:${dbUrl}`).digest("hex");
+    return cachedOtpSecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("OTP_HASH_SECRET or DATABASE_URL is required in production");
+  }
+  cachedOtpSecret = "haliwali-dev-otp-pepper";
+  return cachedOtpSecret;
+}
+
+const OTP_HASH_V2_PREFIX = "v2$";
+
+/**
+ * Purpose+target-bound HMAC hash. `purpose` must be the full stored purpose
+ * (`<flow>:<email|phone>`); `target` is the normalized identifier.
+ */
+export function otpHashForPurpose(purpose: string, target: string, code: string): string {
+  const digest = createHmac("sha256", otpSecret())
+    .update(`${purpose}|${target}|${code}`)
+    .digest("hex");
+  return `${OTP_HASH_V2_PREFIX}${digest}`;
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
+
+/**
+ * Verify a stored OTP hash. Accepts v2 HMAC hashes and legacy unsalted SHA-256
+ * hashes so outstanding codes issued before the format change keep working
+ * until they expire (TTL <= 10 min).
+ */
+export function otpHashMatches(storedHash: string, purpose: string, target: string, code: string): boolean {
+  const stored = (storedHash ?? "").trim();
+  const c = (code ?? "").trim();
+  if (!stored || !c) return false;
+  if (stored.startsWith(OTP_HASH_V2_PREFIX)) {
+    return safeEqualHex(stored, otpHashForPurpose(purpose, target, c));
+  }
+  return safeEqualHex(stored, otpHash(c));
 }
 
 function smtpConfigOrThrow() {
@@ -101,6 +158,8 @@ function maskNormalizedTargetForLogs(type: VerifyType, normalized: string): stri
 export async function sendVerificationCode(opts: {
   valueRaw: string;
   type: VerifyType;
+  /** Logical flow this code is issued for (e.g. "login", "profile-phone", "registration"). Bound into the stored hash. */
+  purpose: string;
   codesPath: string;
   ratePath: string;
 }) {
@@ -126,7 +185,7 @@ export async function sendVerificationCode(opts: {
   if (dbg) console.log("[OTP_SEND] normalize:ok", { channel: opts.type, target: maskNormalizedTargetForLogs(opts.type, value) });
 
   const now = Date.now();
-  const purpose = `${derivePurpose(opts.codesPath)}:${opts.type}`;
+  const purpose = `${(opts.purpose ?? "").trim() || derivePurpose(opts.codesPath)}:${opts.type}`;
   stage = "rate-limit";
   if (usesPostgres()) {
     const pool = getPool();
@@ -155,7 +214,8 @@ export async function sendVerificationCode(opts: {
     const records = await readJson<VerificationCodeRecord[]>(opts.codesPath, []);
     const last = [...records]
       .reverse()
-      .find((r) => r.type === opts.type && r.value === value && !r.consumed && now < r.expiresAt);
+      .find((r) => r.type === opts.type && r.value === value && !r.consumed && now < r.expiresAt
+        && (!r.purpose || r.purpose === purpose));
     if (last && now - last.createdAt < RESEND_COOLDOWN_MS) {
       const left = Math.ceil((RESEND_COOLDOWN_MS - (now - last.createdAt)) / 1000);
       if (dbg) console.log("[OTP_SEND] cooldown:active", { channel: opts.type, leftSec: left });
@@ -173,7 +233,7 @@ export async function sendVerificationCode(opts: {
     const pool = getPool();
     await insertCodePg(pool, {
       key: `sms-${now}-${Math.random().toString(16).slice(2)}`,
-      codeHash: otpHash(code),
+      codeHash: otpHashForPurpose(purpose, value, code),
       purpose,
       target: value,
       expiresAtMs: now + ttlMs,
@@ -186,7 +246,8 @@ export async function sendVerificationCode(opts: {
     records.push({
       value,
       type: opts.type,
-      codeHash: otpHash(code),
+      purpose,
+      codeHash: otpHashForPurpose(purpose, value, code),
       expiresAt: now + ttlMs,
       attempts: 0,
       consumed: false,
@@ -230,6 +291,8 @@ export async function sendVerificationCode(opts: {
 export async function verifyVerificationCode(opts: {
   valueRaw: string;
   type: VerifyType;
+  /** Must match the `purpose` used when the code was sent. */
+  purpose: string;
   codeRaw: string;
   codesPath: string;
   verifiedPath: string;
@@ -241,14 +304,14 @@ export async function verifyVerificationCode(opts: {
   if (!value || !/^\d{6}$/.test(code)) return { ok: false as const, error: "Неверный код", status: 400 };
 
   const now = Date.now();
-  const purpose = `${derivePurpose(opts.codesPath)}:${opts.type}`;
+  const purpose = `${(opts.purpose ?? "").trim() || derivePurpose(opts.codesPath)}:${opts.type}`;
   if (usesPostgres()) {
     const pool = getPool();
     const rec = await findLastAnyCodePg(pool, { purpose, target: value });
     if (!rec) return { ok: false as const, error: "Неверный код", status: 400 };
     if (now > rec.expiresAtMs) return { ok: false as const, error: "Код истёк", status: 410 };
     if (rec.attempts >= MAX_ATTEMPTS) return { ok: false as const, error: "Неверный код", status: 429 };
-    if (otpHash(code) !== rec.codeHash) {
+    if (!otpHashMatches(rec.codeHash, purpose, value, code)) {
       await incrementAttemptsPg(pool, rec.key);
       if (dbg) console.log("[OTP] verify:fail_bad_code", { channel: opts.type });
       return { ok: false as const, error: "Неверный код", status: 400 };
@@ -265,13 +328,14 @@ export async function verifyVerificationCode(opts: {
   const idx = [...records]
     .map((r, i) => ({ r, i }))
     .reverse()
-    .find((x) => x.r.type === opts.type && x.r.value === value && !x.r.consumed)?.i;
+    .find((x) => x.r.type === opts.type && x.r.value === value && !x.r.consumed
+      && (!x.r.purpose || x.r.purpose === purpose))?.i;
   if (idx === undefined) return { ok: false as const, error: "Неверный код", status: 400 };
   const rec = records[idx];
 
   if (now > rec.expiresAt) return { ok: false as const, error: "Код истёк", status: 410 };
   if (rec.attempts >= MAX_ATTEMPTS) return { ok: false as const, error: "Неверный код", status: 429 };
-  if (otpHash(code) !== rec.codeHash) {
+  if (!otpHashMatches(rec.codeHash, purpose, value, code)) {
     rec.attempts += 1;
     records[idx] = rec;
     await writeJson(opts.codesPath, records);
@@ -289,12 +353,13 @@ export async function verifyVerificationCode(opts: {
   return { ok: true as const, value };
 }
 
-export async function sendPhoneCode(opts: { phoneRaw: string; codesPath: string; ratePath: string }) {
-  return await sendVerificationCode({ valueRaw: opts.phoneRaw, type: "phone", codesPath: opts.codesPath, ratePath: opts.ratePath });
+export async function sendPhoneCode(opts: { phoneRaw: string; purpose: string; codesPath: string; ratePath: string }) {
+  return await sendVerificationCode({ valueRaw: opts.phoneRaw, type: "phone", purpose: opts.purpose, codesPath: opts.codesPath, ratePath: opts.ratePath });
 }
 
 export async function verifyPhoneCode(opts: {
   phoneRaw: string;
+  purpose: string;
   codeRaw: string;
   codesPath: string;
   verifiedPath: string;
@@ -302,6 +367,7 @@ export async function verifyPhoneCode(opts: {
   return await verifyVerificationCode({
     valueRaw: opts.phoneRaw,
     type: "phone",
+    purpose: opts.purpose,
     codeRaw: opts.codeRaw,
     codesPath: opts.codesPath,
     verifiedPath: opts.verifiedPath,
@@ -320,11 +386,21 @@ async function sendSmsViaProvider(phone: string, message: string): Promise<{ ok:
     // Production: SMS provider is not configured.
     return { ok: false, error: "SMS временно недоступны", status: 501 };
   }
-  await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ phone, message }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ phone, message }),
+    });
+  } catch {
+    return { ok: false, error: "SMS временно недоступны", status: 502 };
+  }
+  if (!res.ok) {
+    // Never log the response body — provider payloads may echo the message (which contains the OTP).
+    console.error("[sms-provider] delivery failed", { status: res.status });
+    return { ok: false, error: "SMS временно недоступны", status: 502 };
+  }
   return { ok: true };
 }
 

@@ -13,6 +13,7 @@ import {
   seoUrlSlugFromDirectorySlug,
 } from "./seoRoutes";
 import { siteUrl } from "./siteUrl";
+import { isYandexMarketEnabled, isYandexTravelEnabled } from "./partnerIntegrations";
 import type { Listing } from "./listingModel";
 import type { CatalogCategory, CatalogCompanyListItem } from "./catalogTypes";
 import { collectCitySlugsFromListings } from "./seoListings";
@@ -31,8 +32,12 @@ const STATIC_PATHS = [
   "/about",
   "/legal-info",
   "/contact",
-  "/market",
-  "/travel",
+];
+
+/** Partner pages are listed only while their integration flag is enabled. */
+const CONDITIONAL_STATIC_PATHS: { path: string; enabled: () => boolean }[] = [
+  { path: "/market", enabled: isYandexMarketEnabled },
+  { path: "/travel", enabled: isYandexTravelEnabled },
 ];
 
 function categorySeoUrls(base: string): string[] {
@@ -71,7 +76,8 @@ function citySeoUrls(base: string, citySlugs: string[]): string[] {
 
 export function buildStaticSitemapUrls(): string[] {
   const base = siteUrl();
-  return STATIC_PATHS.map((p) => `${base}${p}`);
+  const conditional = CONDITIONAL_STATIC_PATHS.filter((p) => p.enabled()).map((p) => p.path);
+  return [...STATIC_PATHS, ...conditional].map((p) => `${base}${p}`);
 }
 
 export function buildCategorySitemapUrls(): string[] {

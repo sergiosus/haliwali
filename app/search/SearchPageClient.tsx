@@ -41,14 +41,18 @@ function searchResultToListing(r: GlobalSearchResultItem): Listing {
     categorySlug: r.subcategory,
     city: r.city,
     photos: r.imageUrl ? [r.imageUrl] : [],
-    createdAt: Date.now(),
+    createdAt: typeof r.createdAtMs === "number" && Number.isFinite(r.createdAtMs) ? r.createdAtMs : 0,
     location: r.region ? { city: r.city, region: r.region } : undefined,
   };
   if (type === "service") {
     return { ...base, type: "service", specialization: r.subcategory || r.category } as Listing;
   }
   if (type === "product_sell") {
-    return { ...base, type: "product_sell", price: 0 } as Listing;
+    return {
+      ...base,
+      type: "product_sell",
+      price: typeof r.price === "number" && Number.isFinite(r.price) ? r.price : 0,
+    } as Listing;
   }
   return { ...base, type: "task" } as Listing;
 }

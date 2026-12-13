@@ -1,4 +1,4 @@
-import { getPool } from "./pgPool";
+import { getPool, withPgTransaction } from "./pgPool";
 import type {
   CatalogCategory,
   CatalogCompanyAdminItem,
@@ -9,7 +9,7 @@ import type {
   CatalogCompanyProfile,
   CatalogReport,
 } from "./catalogTypes";
-import { CATALOG_CATEGORY_SEED, type CatalogCompanyImportRow } from "./catalogTypes";
+import type { CatalogCompanyImportRow } from "./catalogTypes";
 import {
   catalogCompanyOriginFromDraftPayload,
   normalizeCatalogCompanyOrigin,
@@ -429,110 +429,6 @@ export async function pgListCatalogCompaniesSitemap(): Promise<CatalogCompanyLis
   return rows.map((row) => toCompanyListItem(row));
 }
 
-export async function pgEnsureCategoriesSeeded(): Promise<void> {
-  const pool = getPool();
-  await pool.query(`
-    ALTER TABLE catalog_companies
-      ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'imported_public',
-      ADD COLUMN IF NOT EXISTS profile_status TEXT NOT NULL DEFAULT 'imported',
-      ADD COLUMN IF NOT EXISTS claimed_by_user_id TEXT,
-      ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ
-  `);
-  await pool.query(`
-    ALTER TABLE catalog_companies
-      DROP CONSTRAINT IF EXISTS catalog_companies_origin_check
-  `);
-  await pool.query(`
-    ALTER TABLE catalog_companies
-      ADD CONSTRAINT catalog_companies_origin_check
-      CHECK (origin IN ('imported_by_admin', 'imported_public', 'owner_submitted', 'user_submitted'))
-  `);
-  await pool.query(`CREATE INDEX IF NOT EXISTS idx_catalog_companies_origin ON catalog_companies (origin)`);
-  await pool.query(`
-    DO $$
-    BEGIN
-      IF to_regclass('catalog_company_import_drafts') IS NOT NULL THEN
-        UPDATE catalog_companies co
-        SET origin = 'user_submitted'
-        FROM catalog_company_import_drafts d
-        WHERE d.published_company_slug = co.slug
-          AND (
-            d.raw_payload->>'origin' = 'user_submitted'
-            OR d.raw_payload->>'sourceType' = 'user_submitted'
-            OR d.raw_payload->>'submissionStatus' = 'user_submitted'
-            OR d.raw_payload->>'submissionType' = 'public_company_form'
-          );
-
-        UPDATE catalog_companies co
-        SET origin = 'owner_submitted'
-        FROM catalog_company_import_drafts d
-        WHERE d.published_company_slug = co.slug
-          AND (
-            d.raw_payload->>'origin' = 'owner_submitted'
-            OR d.raw_payload->>'sourceType' = 'owner_submitted'
-          );
-      END IF;
-    END $$
-  `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS catalog_company_claim_requests (
-      id SERIAL PRIMARY KEY,
-      company_id INT NOT NULL REFERENCES catalog_companies (id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
-      full_name TEXT NOT NULL DEFAULT '',
-      position TEXT NOT NULL DEFAULT '',
-      email TEXT NOT NULL DEFAULT '',
-      phone TEXT NOT NULL DEFAULT '',
-      company_website TEXT NOT NULL DEFAULT '',
-      proof_method TEXT NOT NULL DEFAULT 'other',
-      proof_text TEXT NOT NULL DEFAULT '',
-      proof_file_url TEXT NOT NULL DEFAULT '',
-      proof_type TEXT NOT NULL DEFAULT 'manual',
-      proof_value TEXT NOT NULL DEFAULT '',
-      message TEXT NOT NULL DEFAULT '',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      reviewed_at TIMESTAMPTZ,
-      reviewed_by TEXT
-    )
-  `);
-  await pool.query(`
-    ALTER TABLE catalog_company_claim_requests
-      ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS position TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS company_website TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS proof_method TEXT NOT NULL DEFAULT 'other',
-      ADD COLUMN IF NOT EXISTS proof_text TEXT NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS proof_file_url TEXT NOT NULL DEFAULT ''
-  `);
-  await pool.query(`
-    ALTER TABLE catalog_company_claim_requests
-      DROP CONSTRAINT IF EXISTS catalog_company_claim_requests_proof_method_check
-  `);
-  await pool.query(`
-    ALTER TABLE catalog_company_claim_requests
-      ADD CONSTRAINT catalog_company_claim_requests_proof_method_check
-      CHECK (proof_method IN ('domain_email', 'official_phone', 'document_screenshot', 'other'))
-  `);
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_catalog_company_claim_pending_unique
-      ON catalog_company_claim_requests (company_id, user_id)
-      WHERE status = 'pending'
-  `);
-  for (const c of CATALOG_CATEGORY_SEED) {
-    await pool.query(
-      `
-      INSERT INTO catalog_categories (slug, title, subtitle, icon_key, sort_order)
-      VALUES ($1, $2, $3, $4, $5)
-      ON CONFLICT (slug) DO NOTHING
-      `,
-      [c.slug, c.title, c.subtitle, c.iconKey, c.sortOrder],
-    );
-  }
-}
-
 export async function pgRequestCatalogCompanyClaim(input: {
   slug: string;
   userId: string;
@@ -549,7 +445,6 @@ export async function pgRequestCatalogCompanyClaim(input: {
   message: string;
 }): Promise<CatalogCompanyClaimRequest | null> {
   const pool = getPool();
-  await pgEnsureCategoriesSeeded();
   const company = await pool.query<{ id: number }>(
     `SELECT id FROM catalog_companies WHERE slug = $1 AND is_published = TRUE LIMIT 1`,
     [input.slug],
@@ -637,7 +532,6 @@ export async function pgRequestCatalogCompanyClaim(input: {
 
 export async function pgListCatalogCompanyClaimsAdmin(): Promise<CatalogCompanyClaimRequest[]> {
   const pool = getPool();
-  await pgEnsureCategoriesSeeded();
   const { rows } = await pool.query<{
     id: number;
     company_id: number;
@@ -700,7 +594,6 @@ export async function pgReviewCatalogCompanyClaim(input: {
   reviewedBy: string;
 }): Promise<CatalogCompanyClaimRequest | null> {
   const pool = getPool();
-  await pgEnsureCategoriesSeeded();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -772,72 +665,72 @@ export async function pgReviewCatalogCompanyClaim(input: {
 export async function pgImportCompanies(
   rows: CatalogCompanyImportRow[],
 ): Promise<{ imported: number; skipped: number }> {
-  const pool = getPool();
-  await pgEnsureCategoriesSeeded();
-  let imported = 0;
-  let skipped = 0;
-  const { rows: slugRows } = await pool.query<{ slug: string }>(`SELECT slug FROM catalog_companies`);
-  const used = new Set(slugRows.map((r) => r.slug));
+  return withPgTransaction(async (client) => {
+    let imported = 0;
+    let skipped = 0;
+    const { rows: slugRows } = await client.query<{ slug: string }>(`SELECT slug FROM catalog_companies`);
+    const used = new Set(slugRows.map((r) => r.slug));
 
-  for (const row of rows) {
-    const cat = row.category.trim().toLowerCase();
-    const catCheck = await pool.query(`SELECT 1 FROM catalog_categories WHERE slug = $1`, [cat]);
-    if (catCheck.rowCount === 0) {
-      skipped += 1;
-      continue;
-    }
-    let slug = slugifyCatalogText(row.name) || "company";
-    if (used.has(slug)) {
-      let i = 2;
-      while (used.has(`${slug}-${i}`)) i += 1;
-      slug = `${slug}-${i}`;
-    }
-    used.add(slug);
+    for (const row of rows) {
+      const cat = row.category.trim().toLowerCase();
+      const catCheck = await client.query(`SELECT 1 FROM catalog_categories WHERE slug = $1`, [cat]);
+      if (catCheck.rowCount === 0) {
+        skipped += 1;
+        continue;
+      }
+      let slug = slugifyCatalogText(row.name) || "company";
+      if (used.has(slug)) {
+        let i = 2;
+        while (used.has(`${slug}-${i}`)) i += 1;
+        slug = `${slug}-${i}`;
+      }
+      used.add(slug);
 
-    const normalizedCities = normalizeCatalogCompanyCities(row.city.trim());
-    const ins = await pool.query<{ id: number }>(
-      `
-      INSERT INTO catalog_companies (
-        slug, name, category_slug, city, service_cities, address, description, website, origin, profile_status, is_published
-      )
-      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, 'imported_by_admin', 'imported', TRUE)
-      RETURNING id
-      `,
-      [
-        slug,
-        row.name.trim(),
-        cat,
-        normalizedCities.primaryCity,
-        JSON.stringify(normalizedCities.serviceCities),
-        row.address.trim(),
-        row.description.trim(),
-        row.website.trim() || null,
-      ],
-    );
-    const companyId = ins.rows[0]?.id;
-    if (!companyId) {
-      skipped += 1;
-      continue;
-    }
-    if (row.phone.trim()) {
-      await pool.query(
-        `INSERT INTO catalog_company_contacts (company_id, contact_type, value) VALUES ($1, 'phone', $2)`,
-        [companyId, row.phone.trim()],
-      );
-    }
-    if (row.latitude != null && row.longitude != null) {
-      await pool.query(
+      const normalizedCities = normalizeCatalogCompanyCities(row.city.trim());
+      const ins = await client.query<{ id: number }>(
         `
-        INSERT INTO catalog_company_locations (company_id, latitude, longitude)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (company_id) DO UPDATE SET latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude
+        INSERT INTO catalog_companies (
+          slug, name, category_slug, city, service_cities, address, description, website, origin, profile_status, is_published
+        )
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, 'imported_by_admin', 'imported', TRUE)
+        RETURNING id
         `,
-        [companyId, row.latitude, row.longitude],
+        [
+          slug,
+          row.name.trim(),
+          cat,
+          normalizedCities.primaryCity,
+          JSON.stringify(normalizedCities.serviceCities),
+          row.address.trim(),
+          row.description.trim(),
+          row.website.trim() || null,
+        ],
       );
+      const companyId = ins.rows[0]?.id;
+      if (!companyId) {
+        skipped += 1;
+        continue;
+      }
+      if (row.phone.trim()) {
+        await client.query(
+          `INSERT INTO catalog_company_contacts (company_id, contact_type, value) VALUES ($1, 'phone', $2)`,
+          [companyId, row.phone.trim()],
+        );
+      }
+      if (row.latitude != null && row.longitude != null) {
+        await client.query(
+          `
+          INSERT INTO catalog_company_locations (company_id, latitude, longitude)
+          VALUES ($1, $2, $3)
+          ON CONFLICT (company_id) DO UPDATE SET latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude
+          `,
+          [companyId, row.latitude, row.longitude],
+        );
+      }
+      imported += 1;
     }
-    imported += 1;
-  }
-  return { imported, skipped };
+    return { imported, skipped };
+  });
 }
 
 export async function pgListCatalogReports(): Promise<CatalogReport[]> {
@@ -866,6 +759,21 @@ export async function pgListCatalogReports(): Promise<CatalogReport[]> {
     status: r.status,
     createdAt: r.created_at.toISOString(),
   }));
+}
+
+export async function pgUpdateCatalogReportStatus(id: number, status: string): Promise<boolean> {
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const { rowCount } = await getPool().query(
+    `UPDATE catalog_reports SET status = $2 WHERE id = $1`,
+    [id, status],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function pgDeleteCatalogReport(id: number): Promise<boolean> {
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const { rowCount } = await getPool().query(`DELETE FROM catalog_reports WHERE id = $1`, [id]);
+  return (rowCount ?? 0) > 0;
 }
 
 /** Remove catalog rows by id only (one category per row; CASCADE child rows). */

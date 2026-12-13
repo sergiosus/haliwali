@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { appendAdminAuditLog } from "../../../../../lib/serverAdminAuditLog";
 import { getAdminPrivilegedFailure, restDenyPrivilegedAdminResponse } from "../../../../../lib/serverAdminSession";
 import { denyIfMutationOriginForbidden } from "../../../../../lib/serverCsrf";
 import { setUserModerationBlocked } from "../../../../../lib/serverModerationBlockedStore";
+import { getUserIdFromSessionCookie } from "../../../../../lib/serverSession";
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const id = decodeURIComponent(raw ?? "").trim();
   if (!id) return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
 
+  const adminUserId = ((await getUserIdFromSessionCookie()) ?? "").trim() || "admin";
+
   await setUserModerationBlocked(id, false);
+  await appendAdminAuditLog({
+    adminUserId,
+    targetUserId: id,
+    action: "user_unblocked",
+  });
   return NextResponse.json({ ok: true });
 }

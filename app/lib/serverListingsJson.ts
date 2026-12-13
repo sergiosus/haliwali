@@ -12,9 +12,11 @@ import { normalizeListingId } from "./listingId";
 import { listingFromPersistentRow, listingToPersistentRow } from "./serverListingsMap";
 import { removeReportsTargetingListingIds } from "./serverTrustStore";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
+import { readUsersDb, type StoredUser } from "./serverUsersStore";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 export const LISTINGS_JSON_PATH = path.join(DATA_DIR, "listings.json");
+const USERS_JSON_PATH = path.join(DATA_DIR, "verified-users.json");
 
 type FileShape = {
   version: 1;
@@ -57,19 +59,50 @@ function isActiveDeal(ds: string): boolean {
   return s === "active";
 }
 
+/** Mirror of `isUserPubliclyRemoved` — kept local to avoid a store import cycle. */
+function storedUserPubliclyRemoved(u: StoredUser): boolean {
+  if (typeof u.purgedAt === "number") return true;
+  if ((u.deletionStatus ?? "").trim() === "deleted") return true;
+  return typeof u.softDeletedAt === "number" && u.purgedAt == null;
+}
+
+/** Ids of soft-deleted / purged users whose public listings must be hidden. */
+async function removedOwnerIdSet(): Promise<Set<string>> {
+  try {
+    const db = await readUsersDb(USERS_JSON_PATH);
+    const out = new Set<string>();
+    for (const [id, u] of Object.entries(db.usersById)) {
+      if (storedUserPubliclyRemoved(u)) out.add(id);
+    }
+    return out;
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function ownerRemoved(l: Listing, removed: ReadonlySet<string>): boolean {
+  const oid = (l.ownerId ?? "").trim();
+  return Boolean(oid) && removed.has(oid);
+}
+
 export async function jsonListBootstrap(userId: string | null, isAdmin: boolean): Promise<Listing[]> {
   const { byId } = await readFileShape();
   const all = allListings(byId);
   if (isAdmin) return all;
+  const removedOwners = await removedOwnerIdSet();
+  const visible = (l: Listing) => !ownerRemoved(l, removedOwners);
   if (userId?.trim()) {
     const uid = userId.trim();
     return all.filter(
       (l) =>
-        (l.ownerId ?? "").trim() === uid ||
-        (isListingPubliclyListed(l) && isActiveDeal((l.dealStatus ?? "active").trim())),
+        visible(l) &&
+        ((l.ownerId ?? "").trim() === uid ||
+          (isListingPubliclyListed(l) && isActiveDeal((l.dealStatus ?? "active").trim()))),
     );
   }
-  return all.filter((l) => isListingPubliclyListed(l) && isActiveDeal((l.dealStatus ?? "active").trim()));
+  return all.filter(
+    (l) => visible(l) && isListingPubliclyListed(l) && isActiveDeal((l.dealStatus ?? "active").trim()),
+  );
 }
 
 export async function jsonGetById(id: string): Promise<Listing | null> {
@@ -191,6 +224,25 @@ export async function jsonCountSellerActiveListings(ownerId: string): Promise<nu
     n += 1;
   }
   return n;
+}
+
+export async function jsonCountSellerActiveListingsBatch(ownerIds: readonly string[]): Promise<Record<string, number>> {
+  const ids = [...new Set(ownerIds.map((x) => (x ?? "").trim()).filter(Boolean))];
+  const wanted = new Set(ids);
+  const out: Record<string, number> = {};
+  for (const id of ids) out[id] = 0;
+  if (ids.length === 0) return out;
+  const { byId } = await readFileShape();
+  for (const row of Object.values(byId)) {
+    const l = listingFromPersistentRow(row);
+    if (!l) continue;
+    const oid = (l.ownerId ?? "").trim();
+    if (!oid || !wanted.has(oid)) continue;
+    if (!isListingPubliclyListed(l)) continue;
+    if (!isActiveDeal((l.dealStatus ?? "active").trim())) continue;
+    out[oid] = (out[oid] ?? 0) + 1;
+  }
+  return out;
 }
 
 export async function jsonListPublicListingsByOwner(ownerId: string): Promise<Listing[]> {

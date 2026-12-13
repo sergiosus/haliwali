@@ -138,6 +138,17 @@ export async function listCatalogReportsAdmin(): Promise<CatalogReport[]> {
   return withPg(() => pg.pgListCatalogReports(), () => json.jsonListCatalogReports());
 }
 
+export async function updateCatalogReportStatusAdmin(id: number, status: string): Promise<boolean> {
+  return withPg(
+    () => pg.pgUpdateCatalogReportStatus(id, status),
+    () => json.jsonUpdateCatalogReportStatus(id, status),
+  );
+}
+
+export async function deleteCatalogReportAdmin(id: number): Promise<boolean> {
+  return withPg(() => pg.pgDeleteCatalogReport(id), () => json.jsonDeleteCatalogReport(id));
+}
+
 export async function listCatalogCompaniesAdmin(): Promise<CatalogCompanyAdminItem[]> {
   return withPg(() => pg.pgListAllCompaniesAdmin(), () => json.jsonListAllCompaniesAdmin());
 }
@@ -177,14 +188,8 @@ export async function deleteCatalogCompaniesAdmin(ids: number[]): Promise<number
 }
 
 export async function ensureCatalogReady(): Promise<void> {
-  if (usesPostgres()) {
-    try {
-      await pg.pgEnsureCategoriesSeeded();
-      return;
-    } catch {
-      /* tables may be missing until migration */
-    }
-  }
+  // Schema and category seed are managed by versioned migrations
+  // (db/migrations). No runtime DDL is executed on request paths.
 }
 
 export { categoriesFromSeed };

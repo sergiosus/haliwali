@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { usePlatformMode } from "../lib/usePlatformMode";
 
 /** Top-level site mode: listings, B2B catalogs, travel. */
 export function SiteModeNav() {
   const pathname = usePathname();
+  const { yandexMarketEnabled, yandexTravelEnabled } = usePlatformMode();
   const isCatalog = pathname === "/catalogs" || pathname.startsWith("/catalogs/");
   const isMarket = pathname === "/market" || pathname.startsWith("/market/");
   const isTravel = pathname === "/travel" || pathname.startsWith("/travel/");
@@ -29,12 +31,16 @@ export function SiteModeNav() {
       <Link href="/catalogs" className={`${base} ${isCatalog ? active : idle}`}>
         Каталог предложений
       </Link>
-      <Link href="/market" className={`${base} ${isMarket ? active : idle}`}>
-        Яндекс Маркет
-      </Link>
-      <Link href="/travel" className={`${base} ${isTravel ? active : idle}`}>
-        Яндекс Путешествия
-      </Link>
+      {yandexMarketEnabled ? (
+        <Link href="/market" className={`${base} ${isMarket ? active : idle}`}>
+          Яндекс Маркет
+        </Link>
+      ) : null}
+      {yandexTravelEnabled ? (
+        <Link href="/travel" className={`${base} ${isTravel ? active : idle}`}>
+          Яндекс Путешествия
+        </Link>
+      ) : null}
     </nav>
   );
 }

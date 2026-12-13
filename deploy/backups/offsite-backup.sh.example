@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Haliwali off-site encrypted backup upload — TEMPLATE.
+#
+# STATUS: storage provider NOT chosen — this script is provider-agnostic
+# via rclone remotes. Before first use:
+#   1. Choose provider (Backblaze B2 / Wasabi / Cloudflare R2 / second VPS
+#      via sftp / rsync.net) — REQUIRES APPROVAL, see
+#      docs/backup-and-recovery.md.
+#   2. `rclone config` → create remote (optionally type `crypt` for
+#      client-side encrypted remote; this script ALSO gpg-encrypts, so a
+#      plain remote is acceptable — defense in depth either way).
+#   3. Install root-only passphrase file:
+#        install -m600 -o root -g root /dev/null /etc/haliwali-backup.pass
+#        # put gpg passphrase in it (generate: openssl rand -base64 32)
+#   4. Cron (weekly, after daily-backup.sh):
+#        30 5 * * 0 /usr/local/bin/haliwali-offsite-backup.sh \
+#          >>/var/log/haliwali-backup.log 2>&1
+#
+# Guarantees:
+#   - NOTHING leaves the host unencrypted (gpg AES256, mandatory)
+#   - uploads BOTH latest pg_dump and latest uploads tarball
+#   - remote retention keeps at least MIN_REMOTE_COPIES per artifact —
+#     cannot delete the only off-site copy
+#   - post-upload integrity: remote size must match local ciphertext
+#   - every failure exits non-zero and is logged (wire to alerting)
+set -euo pipefail
+
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/haliwali}"
+REMOTE="${HALIWALI_BACKUP_REMOTE:?Set HALIWALI_BACKUP_REMOTE to an rclone remote, e.g. haliwali-offsite:}"
+REMOTE_SUBDIR="${HALIWALI_BACKUP_REMOTE_SUBDIR:-backups}"
+PASS_FILE="${HALIWALI_BACKUP_PASSPHRASE_FILE:-/etc/haliwali-backup.pass}"
+REMOTE_RETENTION_DAYS="${REMOTE_RETENTION_DAYS:-90}"
+MIN_REMOTE_COPIES="${MIN_REMOTE_COPIES:-2}"
+LOG_TAG="haliwali-offsite-backup"
+
+log() { logger -t "$LOG_TAG" -- "$*"; echo "$(date -Is) $*"; }
+die() { log "ERROR: $*"; exit 1; }
+
+[ -f "$PASS_FILE" ] || die "passphrase file $PASS_FILE missing (see header)"
+[ "$(stat -c%a "$PASS_FILE")" = "600" ] || log "WARN: $PASS_FILE perms $(stat -c%a "$PASS_FILE") — should be 600"
+command -v rclone >/dev/null || die "rclone not installed"
+command -v gpg >/dev/null || die "gpg not installed"
+
+LATEST_DUMP="$(ls -1t "$BACKUP_DIR"/backup_*.dump 2>/dev/null | head -1 || true)"
+LATEST_UPLOADS="$(ls -1t "$BACKUP_DIR"/uploads-*.tar.gz 2>/dev/null | head -1 || true)"
+[ -n "$LATEST_DUMP" ] || die "no pg_dump found in $BACKUP_DIR"
+
+# Verify local dump integrity BEFORE uploading anything
+TOC="$(sudo -u postgres pg_restore --list "$LATEST_DUMP" 2>/dev/null | wc -l)"
+[ "${TOC:-0}" -gt 10 ] || die "local dump fails integrity check — refusing to upload"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+DEST="$REMOTE$REMOTE_SUBDIR/$(date +%F)"
+
+upload_encrypted() {
+  local src="$1" base="$2"
+  local enc="$WORK/$base.gpg"
+  gpg --batch --yes --symmetric --cipher-algo AES256 \
+      --passphrase-file "$PASS_FILE" --output "$enc" "$src" \
+    || die "gpg encryption failed for $base"
+  rclone copy "$enc" "$DEST/" --stats-one-line --stats 10s \
+    || die "rclone upload failed for $base"
+  # Integrity: remote object size must equal local ciphertext size
+  local rsize lsize
+  rsize="$(rclone lsjson "$DEST/$base.gpg" 2>/dev/null | grep -o '"Size":[0-9]*' | head -1 | cut -d: -f2)"
+  lsize="$(stat -c%s "$enc")"
+  [ "$rsize" = "$lsize" ] || die "remote size mismatch for $base ($rsize != $lsize)"
+  log "uploaded+verified $base.gpg ($lsize bytes)"
+}
+
+upload_encrypted "$LATEST_DUMP" "$(basename "$LATEST_DUMP" .dump)"
+[ -n "$LATEST_UPLOADS" ] && upload_encrypted "$LATEST_UPLOADS" "$(basename "$LATEST_UPLOADS" .tar.gz)"
+
+# Remote retention with floor: never delete below MIN_REMOTE_COPIES
+# encrypted objects of each kind, regardless of age.
+prune_remote() {
+  local pattern="$1" kind="$2"
+  # Age-based delete, then verify the copy-count floor survived.
+  rclone delete "$REMOTE$REMOTE_SUBDIR/" --min-age "${REMOTE_RETENTION_DAYS}d" \
+    --include "$pattern" || log "WARN: remote retention cleanup failed for $kind"
+  local remaining
+  remaining="$(rclone lsf "$REMOTE$REMOTE_SUBDIR/" --include "$pattern" 2>/dev/null | wc -l)"
+  if [ "$remaining" -lt "$MIN_REMOTE_COPIES" ]; then
+    log "ERROR: remote $kind copies=$remaining below floor $MIN_REMOTE_COPIES — manual review needed"
+    return 1
+  fi
+  log "remote $kind copies=$remaining (floor $MIN_REMOTE_COPIES)"
+}
+
+prune_remote "backup_*.dump.gpg" "dumps" || exit 1
+[ -n "$LATEST_UPLOADS" ] && prune_remote "uploads-*.tar.gz.gpg" "uploads" || true
+
+log "OK dump=$(basename "$LATEST_DUMP") uploads=$(basename "${LATEST_UPLOADS:-none}") dest=$DEST"

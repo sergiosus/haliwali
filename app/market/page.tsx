@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { BackNavButton } from "../components/BackNavButton";
+import { isYandexMarketEnabled } from "../lib/partnerIntegrations";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Яндекс Маркет | Haliwali",
@@ -14,6 +18,7 @@ const linkClass =
   "inline-flex h-11 items-center justify-center rounded-full bg-black px-6 text-sm font-semibold text-white transition-colors hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 sm:text-[15px]";
 
 export default function MarketPage() {
+  if (!isYandexMarketEnabled()) notFound();
   return (
     <div className="min-h-full min-w-0 overflow-x-hidden bg-black/[0.03] text-black">
       <div className="mx-auto w-full max-w-[1100px] px-4 sm:px-6">

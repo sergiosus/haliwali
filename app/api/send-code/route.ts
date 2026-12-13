@@ -15,6 +15,7 @@ import { assertFileStoreNotUsedInProduction } from "../../lib/productionGuards";
 import { migrateLegacyPhoneOwnersJsonToPgIfNeeded } from "../../lib/serverPhoneVerified";
 import { readUsersDb } from "../../lib/serverUsersStore";
 import { sendVerificationCode } from "../../lib/serverSms";
+import { otpLoginEmailRegistered } from "../../lib/serverOtpEligibility";
 import {
   SMS_LOGIN_ACCOUNT_NOT_FOUND_MESSAGE,
   SMS_LOGIN_PHONE_NOT_VERIFIED_MESSAGE,
@@ -182,6 +183,10 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     }
+    if (!otpLoginEmailRegistered(usersDb, normalized)) {
+      // Anti-enumeration: identical success shape, but no code is generated or delivered.
+      return NextResponse.json({ ok: true, cooldownSec: 60, expiresInSec: 300 });
+    }
   }
 
   const maskedValue = (() => {
@@ -200,7 +205,7 @@ export async function POST(req: Request) {
   if (dbg) console.log("[OTP_SEND] sendVerificationCode:start", { channel: type, target: maskedValue });
   let result: Awaited<ReturnType<typeof sendVerificationCode>>;
   try {
-    result = await sendVerificationCode({ valueRaw: value, type, codesPath: CODES_PATH, ratePath: RATE_PATH });
+    result = await sendVerificationCode({ valueRaw: value, type, purpose: "login", codesPath: CODES_PATH, ratePath: RATE_PATH });
     if (dbg) {
       console.log("[OTP_SEND] sendVerificationCode:done", {
         ok: result.ok,

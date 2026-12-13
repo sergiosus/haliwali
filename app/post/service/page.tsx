@@ -127,7 +127,7 @@ function PostServicePageInner() {
       createdAt: Date.now(),
       photos: form.photos ?? [],
       title: form.title,
-      specialization: "",
+      specialization: form.categoryName,
       description: form.description,
       categoryName: form.categoryName,
       categorySlug: categoryToSlug(form.categoryName, "service"),

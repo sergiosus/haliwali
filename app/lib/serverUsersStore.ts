@@ -60,7 +60,7 @@ export type StoredUser = {
   purgedAt?: number;
 };
 
-type UsersDb = {
+export type UsersDb = {
   usersById: Record<string, StoredUser>;
   emailIndex: Record<string, string>;
   phoneIndex: Record<string, string>;

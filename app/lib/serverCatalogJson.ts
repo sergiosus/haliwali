@@ -400,6 +400,26 @@ export async function jsonListCatalogReports(): Promise<CatalogReport[]> {
   return store.reports;
 }
 
+export async function jsonUpdateCatalogReportStatus(id: number, status: string): Promise<boolean> {
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const store = await readStore();
+  const idx = store.reports.findIndex((r) => r.id === id);
+  if (idx < 0) return false;
+  store.reports[idx] = { ...store.reports[idx]!, status };
+  await writeStore(store);
+  return true;
+}
+
+export async function jsonDeleteCatalogReport(id: number): Promise<boolean> {
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const store = await readStore();
+  const before = store.reports.length;
+  store.reports = store.reports.filter((r) => r.id !== id);
+  if (store.reports.length === before) return false;
+  await writeStore(store);
+  return true;
+}
+
 export async function jsonListAllCompaniesAdmin(): Promise<CatalogCompanyAdminItem[]> {
   const store = await readStore();
   return store.companies.map((c) => ({

@@ -5,6 +5,7 @@ import {
 } from "../../../lib/serverChatPrivateFiles";
 import { publicChatMessageSenderLabel } from "../../../lib/serverChatParticipantLabel";
 import { chatUserBlockedForbidden } from "../../../lib/serverChatUserBlock";
+import { moderationBlockedForbidden } from "../../../lib/serverUserModerationBlock";
 import { appendCompanyChatMessage, buildCompanyConversationId } from "../../../lib/serverCompanyChatsStore";
 import { getCatalogCompanyChatTarget } from "../../../lib/serverCatalogStore";
 import { appendListingChatMessage, buildListingConversationId } from "../../../lib/serverListingChatsStore";
@@ -25,6 +26,8 @@ export async function POST(req: Request) {
   if (!uid) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(uid);
+  if (modForbidden) return modForbidden;
 
   let body: unknown;
   try {
@@ -63,11 +66,10 @@ export async function POST(req: Request) {
     if (type === "file") {
       if (!fileUrl) return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
       const privateId = parsePrivateChatFileIdFromMessageUrl(fileUrl);
-      if (privateId) {
-        const meta = await readChatPrivateFileMeta(privateId);
-        if (!meta || meta.chatId !== conversationId || meta.uploadedBy !== uid) {
-          return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
-        }
+      if (!privateId) return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
+      const meta = await readChatPrivateFileMeta(privateId);
+      if (!meta || meta.chatId !== conversationId || meta.uploadedBy !== uid) {
+        return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
       }
     } else if (!text.trim()) {
       return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
@@ -146,11 +148,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });
     }
     const privateId = parsePrivateChatFileIdFromMessageUrl(fileUrl);
-    if (privateId) {
-      const meta = await readChatPrivateFileMeta(privateId);
-      if (!meta || meta.chatId !== conversationId || meta.uploadedBy !== uid) {
-        return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
-      }
+    if (!privateId) {
+      return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
+    }
+    const meta = await readChatPrivateFileMeta(privateId);
+    if (!meta || meta.chatId !== conversationId || meta.uploadedBy !== uid) {
+      return NextResponse.json({ error: "BAD_FILE" }, { status: 400 });
     }
   } else if (!text.trim()) {
     return NextResponse.json({ error: "BAD_REQUEST" }, { status: 400 });

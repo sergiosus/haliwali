@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getPool, usesPostgres } from "./pgPool";
+import { getPool, usesPostgres, withPgTransaction } from "./pgPool";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
 
 const SUPPORT_PATH = path.join(process.cwd(), ".data", "support-tickets.json");
@@ -259,53 +259,55 @@ export async function upsertSupportTicket(ticket: StoredSupportTicket): Promise<
   const nowUpdated = typeof ticket.updatedAt === "number" && Number.isFinite(ticket.updatedAt) ? ticket.updatedAt : Date.now();
   const uid = ticket.userId.trim();
   const src: SupportTicketSource = ticket.source === "public_feedback" ? "public_feedback" : "account";
-  await getPool().query(
-    `INSERT INTO support_tickets (id, user_id, category, subject, status, created_at, updated_at, listing_id, listing_title, source, contact_name, contact_email, contact_phone)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-     ON CONFLICT (id) DO UPDATE SET
-       user_id = EXCLUDED.user_id,
-       category = EXCLUDED.category,
-       subject = EXCLUDED.subject,
-       status = EXCLUDED.status,
-       updated_at = EXCLUDED.updated_at,
-       listing_id = EXCLUDED.listing_id,
-       listing_title = EXCLUDED.listing_title,
-       source = EXCLUDED.source,
-       contact_name = EXCLUDED.contact_name,
-       contact_email = EXCLUDED.contact_email,
-       contact_phone = EXCLUDED.contact_phone`,
-    [
-      id,
-      uid || null,
-      ticket.category,
-      (ticket.subject ?? "").trim(),
-      ticket.status,
-      ticket.createdAt,
-      nowUpdated,
-      ticket.listingId ?? null,
-      ticket.listingTitle ?? null,
-      src,
-      (ticket.contactName ?? "").trim() || null,
-      (ticket.contactEmail ?? "").trim() || null,
-      (ticket.contactPhone ?? "").trim() || null,
-    ],
-  );
-
-  // Upsert messages (idempotent by primary key).
-  for (const m of ticket.messages ?? []) {
-    const mid = (m.id ?? "").trim();
-    if (!mid) continue;
-    await getPool().query(
-      `INSERT INTO support_messages (id, ticket_id, role, sender_type, text, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6)
+  await withPgTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO support_tickets (id, user_id, category, subject, status, created_at, updated_at, listing_id, listing_title, source, contact_name, contact_email, contact_phone)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        ON CONFLICT (id) DO UPDATE SET
-         role = EXCLUDED.role,
-         sender_type = EXCLUDED.sender_type,
-         text = EXCLUDED.text,
-         created_at = EXCLUDED.created_at`,
-      [mid, id, m.role, (m.senderType ?? null) as string | null, m.text, m.createdAt],
+         user_id = EXCLUDED.user_id,
+         category = EXCLUDED.category,
+         subject = EXCLUDED.subject,
+         status = EXCLUDED.status,
+         updated_at = EXCLUDED.updated_at,
+         listing_id = EXCLUDED.listing_id,
+         listing_title = EXCLUDED.listing_title,
+         source = EXCLUDED.source,
+         contact_name = EXCLUDED.contact_name,
+         contact_email = EXCLUDED.contact_email,
+         contact_phone = EXCLUDED.contact_phone`,
+      [
+        id,
+        uid || null,
+        ticket.category,
+        (ticket.subject ?? "").trim(),
+        ticket.status,
+        ticket.createdAt,
+        nowUpdated,
+        ticket.listingId ?? null,
+        ticket.listingTitle ?? null,
+        src,
+        (ticket.contactName ?? "").trim() || null,
+        (ticket.contactEmail ?? "").trim() || null,
+        (ticket.contactPhone ?? "").trim() || null,
+      ],
     );
-  }
+
+    // Upsert messages (idempotent by primary key).
+    for (const m of ticket.messages ?? []) {
+      const mid = (m.id ?? "").trim();
+      if (!mid) continue;
+      await client.query(
+        `INSERT INTO support_messages (id, ticket_id, role, sender_type, text, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (id) DO UPDATE SET
+           role = EXCLUDED.role,
+           sender_type = EXCLUDED.sender_type,
+           text = EXCLUDED.text,
+           created_at = EXCLUDED.created_at`,
+        [mid, id, m.role, (m.senderType ?? null) as string | null, m.text, m.createdAt],
+      );
+    }
+  });
 }
 
 export async function deleteSupportTicketById(id: string): Promise<boolean> {

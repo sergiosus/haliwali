@@ -45,47 +45,21 @@ export function useCompactListingEnrichment(listings: readonly Listing[]) {
       return;
     }
     let cancelled = false;
-    void Promise.all(
-      ownerIds.map(async (uid) => {
-        try {
-          const r = await fetch(`/api/users/${encodeURIComponent(uid)}/public`, {
-            credentials: "include",
-            cache: "no-store",
-          });
-          if (!r.ok) return [uid, null] as const;
-          const d = (await r.json()) as {
-            displayName?: unknown;
-            email?: unknown;
-            name?: unknown;
-            identityLabel?: unknown;
-          };
-          const displayName = typeof d.displayName === "string" ? d.displayName : undefined;
-          const email = typeof d.email === "string" ? d.email : undefined;
-          const name = typeof d.name === "string" ? d.name.trim() : undefined;
-          const identityLabel =
-            typeof d.identityLabel === "string" ? `${d.identityLabel}`.trim() : undefined;
-          if (!displayName && !email && !name && !identityLabel) return [uid, null] as const;
-          return [
-            uid,
-            {
-              displayName,
-              email,
-              ...(name ? { name } : {}),
-              ...(identityLabel ? { identityLabel } : {}),
-            } as PublicAuthorHint,
-          ] as const;
-        } catch {
-          return [uid, null] as const;
-        }
-      }),
-    ).then((pairs) => {
-      if (cancelled) return;
-      const next: Record<string, PublicAuthorHint> = {};
-      for (const [uid, hint] of pairs) {
-        if (hint) next[uid] = hint;
+    void (async () => {
+      try {
+        const qs = ownerIds.map((id) => encodeURIComponent(id)).join(",");
+        const r = await fetch(`/api/users/public?ids=${qs}`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!r.ok) return;
+        const d = (await r.json()) as { users?: Record<string, PublicAuthorHint> };
+        if (cancelled || !d || typeof d.users !== "object" || !d.users) return;
+        setPublicByUserId(d.users);
+      } catch {
+        // enrichment is best-effort
       }
-      setPublicByUserId(next);
-    });
+    })();
     return () => {
       cancelled = true;
     };

@@ -8,6 +8,7 @@ import {
 } from "../../../../lib/serverChatPrivateFiles";
 import { getListingConversation, isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../lib/serverUserModerationBlock";
 import {
   type ChatVoiceTranscriptRecord,
   getChatVoiceTranscript,
@@ -90,6 +91,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorize(chatId);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const modForbidden = await moderationBlockedForbidden(auth.userId);
+  if (modForbidden) return modForbidden;
 
   let body: { messageId?: string } = {};
   try {

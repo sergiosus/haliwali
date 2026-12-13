@@ -1,7 +1,8 @@
 import path from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import type { PoolClient } from "pg";
 import { assertFileStoreNotUsedInProduction } from "./productionGuards";
-import { getPool, usesPostgres } from "./pgPool";
+import { getPool, usesPostgres, withPgTransaction } from "./pgPool";
 
 /** Chat attachments — not under `public/`; served only via `/api/files/[id]` + session + participant check. */
 export const CHAT_PRIVATE_UPLOADS_ROOT = path.join(process.cwd(), "uploads_private");
@@ -48,7 +49,7 @@ export async function savePrivateChatFile(opts: {
   fileId: string;
   originalName?: string;
   sizeBytes?: number;
-}): Promise<void> {
+}, client?: PoolClient): Promise<void> {
   const cid = opts.chatId.trim();
   const uid = opts.uploadedBy.trim();
   const id = opts.fileId.trim();
@@ -72,7 +73,7 @@ export async function savePrivateChatFile(opts: {
   await writeFile(absFile, opts.buffer);
 
   if (usesPostgres()) {
-    await getPool().query(
+    await (client ?? getPool()).query(
       `INSERT INTO chat_private_files (
         file_id, chat_id, uploaded_by, original_name, stored_name, ext, mime, size_bytes, storage_path, created_at
       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -279,14 +280,19 @@ export function parsePrivateChatFileIdFromMessageUrl(fileUrl: string): string | 
   return isChatPrivateFileId(id) ? id : null;
 }
 
-/** Legacy `/uploads/…` URLs skip this check. Private `/api/files/:id` must match conversation + uploader. */
+/**
+ * Only private `/api/files/:id` URLs are allowed in chat messages, and only when
+ * the file metadata proves it was uploaded by `senderId` into `conversationId`.
+ * Possession of a URL/filename is never treated as proof of ownership — any
+ * other URL shape (public `/uploads/…`, external links) is rejected.
+ */
 export async function isPrivateChatFileUrlAllowedInMessage(
   fileUrl: string,
   conversationId: string,
   senderId: string,
 ): Promise<boolean> {
   const id = parsePrivateChatFileIdFromMessageUrl(fileUrl);
-  if (!id) return true;
+  if (!id) return false;
   const meta = await readChatPrivateFileMeta(id);
   const cid = conversationId.trim();
   const sid = senderId.trim();
@@ -306,4 +312,62 @@ export async function sanitizeMergedChatFileUrl(
   if (await isPrivateChatFileUrlAllowedInMessage(u, conversationId, senderId)) return u;
   const prev = (previousFileUrl ?? "").trim();
   return prev || undefined;
+}
+
+export const CHAT_UPLOAD_QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const CHAT_UPLOAD_USER_DAILY_QUOTA_BYTES = 200 * 1024 * 1024;
+
+export function isUploadQuotaExceededError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === "UPLOAD_QUOTA_EXCEEDED";
+}
+
+/**
+ * PostgreSQL-only: per-user rolling-24h byte quota + metadata insert in ONE
+ * transaction. A per-user advisory xact lock serializes concurrent uploads so
+ * the SUM check cannot be raced. On any failure the object file written by
+ * savePrivateChatFile is unlinked; cleanup errors never mask the original error.
+ */
+export async function savePrivateChatFileWithQuota(
+  opts: {
+    buffer: Buffer;
+    chatId: string;
+    uploadedBy: string;
+    ext: string;
+    mime: string;
+    fileId: string;
+    originalName?: string;
+    sizeBytes?: number;
+  },
+  quotaBytes: number = CHAT_UPLOAD_USER_DAILY_QUOTA_BYTES,
+): Promise<void> {
+  const absForCleanup = isChatPrivateFileId(opts.fileId)
+    ? absolutePathForPrivateChatObject(opts.fileId, opts.ext)
+    : null;
+  try {
+    await withPgTransaction(async (client) => {
+      const uid = opts.uploadedBy.trim();
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`chat-upload-quota:${uid}`]);
+      const { rows } = await client.query<{ total: string | number | null }>(
+        `SELECT COALESCE(SUM(size_bytes), 0)::text AS total
+         FROM chat_private_files
+         WHERE uploaded_by = $1 AND created_at > $2`,
+        [uid, Date.now() - CHAT_UPLOAD_QUOTA_WINDOW_MS],
+      );
+      const used = Number(rows[0]?.total ?? 0) || 0;
+      const incoming = typeof opts.sizeBytes === "number" && Number.isFinite(opts.sizeBytes)
+        ? Math.max(0, Math.floor(opts.sizeBytes))
+        : 0;
+      if (used + incoming > quotaBytes) {
+        const err = new Error("UPLOAD_QUOTA_EXCEEDED") as Error & { code: string };
+        err.code = "UPLOAD_QUOTA_EXCEEDED";
+        throw err;
+      }
+      await savePrivateChatFile(opts, client);
+    });
+  } catch (err) {
+    if (absForCleanup) {
+      await unlink(absForCleanup).catch(() => undefined);
+    }
+    throw err;
+  }
 }

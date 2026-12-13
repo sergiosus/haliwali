@@ -631,7 +631,9 @@ export async function mergeClientSnapshot(args: {
       const mid = typeof cm.id === "string" ? cm.id.trim() : "";
       const senderId = typeof cm.senderId === "string" ? cm.senderId.trim() : "";
       if (!mid || !senderId) continue;
-      if (senderId !== owner && senderId !== buyer) continue;
+      // Sender identity comes from the authenticated session (viewerUserId),
+      // never from the client payload — peer-authored or foreign senderIds are ignored.
+      if (senderId !== viewer) continue;
       const createdAt = typeof cm.createdAt === "number" && Number.isFinite(cm.createdAt) ? cm.createdAt : now;
       const recipientId = senderId === owner ? buyer : owner;
       const type: "text" | "file" = cm.type === "file" ? "file" : "text";
@@ -744,7 +746,9 @@ export async function mergeClientSnapshot(args: {
     const mid = typeof cm.id === "string" ? cm.id.trim() : "";
     const senderId = typeof cm.senderId === "string" ? cm.senderId.trim() : "";
     if (!mid || !senderId) continue;
-    if (senderId !== owner && senderId !== buyer) continue;
+    // Sender identity comes from the authenticated session (viewerUserId),
+    // never from the client payload — peer-authored or foreign senderIds are ignored.
+    if (senderId !== viewer) continue;
     const createdAt = typeof cm.createdAt === "number" && Number.isFinite(cm.createdAt) ? cm.createdAt : now;
     const recipientId = senderId === owner ? buyer : owner;
     const type: "text" | "file" = cm.type === "file" ? "file" : "text";

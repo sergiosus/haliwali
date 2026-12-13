@@ -3,6 +3,7 @@ import { getChatCrmRecord, upsertChatCrmRecord } from "../../../../lib/serverCha
 import { isCompanyConversationParticipant } from "../../../../lib/serverCompanyChatsStore";
 import { isListingConversationParticipant } from "../../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../../lib/serverUserModerationBlock";
 
 import { denyIfPublicChatDisabledForCaller } from "../../../../lib/platformChatGate";
 export const runtime = "nodejs";
@@ -39,6 +40,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ chatId: strin
   const chatId = decodeURIComponent((raw ?? "").trim());
   const auth = await authorize(chatId);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const modForbidden = await moderationBlockedForbidden(auth.userId);
+  if (modForbidden) return modForbidden;
 
   let body: { status?: unknown; privateNote?: unknown; tags?: unknown } = {};
   try {

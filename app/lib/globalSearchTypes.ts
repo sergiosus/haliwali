@@ -14,6 +14,10 @@ export type GlobalSearchResultItem = {
   imageUrl: string | null;
   href: string;
   score: number;
+  /** Real listing price for product cards (null for task/service). */
+  price?: number | null;
+  /** Real listing creation timestamp (ms). */
+  createdAtMs?: number;
   /** Server-only tie-break for autocomplete / equal score ordering. */
   listingCreatedAtMs?: number;
 };

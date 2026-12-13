@@ -4,6 +4,7 @@ import { generateChatAiQuickReplies } from "../../../lib/serverChatAiQuickReplie
 import { isCompanyConversationParticipant } from "../../../lib/serverCompanyChatsStore";
 import { isListingConversationParticipant } from "../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
+import { moderationBlockedForbidden } from "../../../lib/serverUserModerationBlock";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,8 @@ export async function POST(req: Request) {
   if (!uid) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
+  const modForbidden = await moderationBlockedForbidden(uid);
+  if (modForbidden) return modForbidden;
 
   let body: { chatId?: string } = {};
   try {

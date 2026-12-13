@@ -8,6 +8,7 @@ import {
   isChatPrivateFileId,
   readChatPrivateFileMetaWithStorage,
 } from "../../../lib/serverChatPrivateFiles";
+import { isCompanyConversationParticipant } from "../../../lib/serverCompanyChatsStore";
 import { isListingConversationParticipant } from "../../../lib/serverListingChatsStore";
 import { getUserIdFromSessionCookie } from "../../../lib/serverSession";
 
@@ -30,7 +31,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
   }
 
-  if (!isListingConversationParticipant(uid, metaFull.chatId)) {
+  const participantOk = metaFull.chatId.startsWith("company:")
+    ? isCompanyConversationParticipant(uid, metaFull.chatId)
+    : isListingConversationParticipant(uid, metaFull.chatId);
+  if (!participantOk) {
     return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
   }
 

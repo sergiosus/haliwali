@@ -49,6 +49,11 @@ export const metadata: Metadata = {
     description: HOME_DESCRIPTION,
   },
   manifest: "/manifest.webmanifest",
+  verification: {
+    other: {
+      "mitgo-verification": "7a79fd06-09c8-403b-ae1c-f11ca03928b3",
+    },
+  },
   appleWebApp: {
     capable: true,
     title: "Haliwali",
